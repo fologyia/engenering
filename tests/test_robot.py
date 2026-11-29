@@ -265,28 +265,33 @@ def test_cadastro_guiado_importa_registra_e_leva_ao_memorial(banco_com_projeto):
     pagina.switch_page("app_pages/enviar_do_robot.py").run()
     assert not pagina.exception
     chave = f"robot_{projeto['id']}"
-    for tipo, nome in zip(TIPOS_ROBOT, ARQUIVOS_ROBOT, strict=True):
+    # Um campo só: cada tabela colada, em qualquer ordem, é reconhecida pelo cabeçalho.
+    for nome in reversed(ARQUIVOS_ROBOT):
         texto = (EXPORTACAO_ROBOT / f"{nome}.txt").read_text(encoding="utf-8")
-        pagina.text_area(key=f"{chave}_colar_{tipo}").set_value(texto)
-    pagina.run()
+        pagina.text_area(key=f"{chave}_colar").set_value(texto).run()
+    assert not pagina.exception
+    assert len(pagina.session_state[f"{chave}_coladas"]) == len(ARQUIVOS_ROBOT)
+    conferencia = next(d.value for d in pagina.dataframe if "O que fazer" in d.value.columns)
+    obrigatorias = conferencia[
+        conferencia["Tabela"].isin(
+            ["Nós", "Barras", "Casos de carga", "Forças nas barras", "Reações"]
+        )
+    ]
+    assert set(obrigatorias[""]) == {"✅"}
     pagina.text_input(key=f"{chave}_nome").set_value("Pórtico 2027")
     pagina.text_input(key=f"{chave}_revisao").set_value("A")
-    # Marcar a caixa roda a página de novo e só então o botão fica liberado, como no navegador.
-    pagina.checkbox(key=f"{chave}_confirmado").check().run()
-    next(b for b in pagina.button if b.label == "Conferir tabelas").click().run()
-    assert any("FX global (kN)" in d.value.columns for d in pagina.dataframe)
     assert not robot.ativo(obter_projeto_ativo())
-    next(b for b in pagina.button if b.label == "Salvar remessa e ativar Robot").click().run()
+    pagina.button(key=f"{chave}_salvar").click().run()
+    assert not pagina.exception
     salvo = obter_projeto_ativo()
     assert robot.ativo(salvo)
     assert len(salvo[robot.CAMPO]["barras"]) == 3
+    assert pagina.session_state[f"{chave}_coladas"] == []
     assert not any("Fatores confirmados" in d.value.columns for d in pagina.dataframe)
     assert not any(e.label == "Comparar Robot e Toolkit" for e in pagina.expander)
-    next(b for b in pagina.button if b.label == "Conferir tabelas").click().run()
-    assert next(b for b in pagina.button if b.label == "Salvar remessa e ativar Robot").disabled
 
-    pagina.session_state[secao] = "Cálculos"
-    pagina.switch_page("app_pages/gestao_projetos.py").run()
+    # Tela nova depois de salvar: o AppTest antigo guarda a árvore de antes do recarregamento.
+    pagina = abrir("app_pages/gestao_projetos.py", **{secao: "Cálculos"})
     assert any("Pórtico 2027 · revisão A" in c.value for c in pagina.caption)
     assert any(p.proto.label == "Reações nas bases" for p in pagina.get("page_link"))
 

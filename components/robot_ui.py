@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
@@ -23,6 +22,7 @@ from core import plano_de_cargas as pc
 from core import reacoes_nas_bases as rb
 from core import robot
 from core import robot_deslocamentos as rdl
+from core import robot_entrada as re_
 from core import robot_integracao as ri
 from core import section_catalog as sc
 from core import verificacao_barras as vb
@@ -289,148 +289,204 @@ def _prever(modelo: Mapping[str, Any]) -> None:
         st.warning(aviso)
 
 
-def _importacao(projeto: Mapping[str, Any], anterior: Mapping[str, Any], chave: str) -> None:
-    with st.expander("Importar tabelas do Robot", expanded=not anterior):
-        st.markdown(
-            "No Robot, exporte **Nós**, **Barras**, **Casos**, **Combinações**, **Forças** e **Reações** "
-            "da mesma rodada. Os casos saem da aba **Info** da tabela de cargas. Em Forças e Reações, "
-            "use a aba **Valores**. Selecione as seis componentes, "
-            "as extremidades e os pontos críticos ao longo das barras. Nas reações, escolha **eixos globais** "
-            "e inclua todos os nós apoiados e os casos simples."
+_ICONES_CONFERENCIA = {
+    re_.OK: "✅",
+    re_.FALTA: "❌",
+    re_.RECUSADA: "⛔",
+    re_.ATENCAO: "⚠️",
+    re_.OPCIONAL: "⚪",
+}
+
+
+def _unidades(anterior: Mapping[str, Any], decimal_virgula: bool, chave: str) -> robot.Unidades:
+    """Unidades das colunas sem unidade no cabeçalho (os cabeçalhos do Robot quase sempre dizem)."""
+    usadas = anterior.get("unidades", {})
+
+    def escolha(rotulo: str, campo: str, opcoes: Sequence[str], coluna: Any) -> str:
+        atual = usadas.get(campo)
+        return coluna.selectbox(
+            rotulo,
+            list(opcoes),
+            index=list(opcoes).index(atual) if atual in opcoes else 0,
+            key=f"{chave}_u_{campo}",
+            help="Vale só para a coluna cujo cabeçalho não traz a unidade.",
         )
-        st.caption("Envie as tabelas ou a nota de cálculo em HTML ou RTF da mesma revisão.")
+
+    col = st.columns(3)
+    return robot.Unidades(
+        comprimento=escolha("Coordenadas dos nós", "comprimento", list(robot.COMPRIMENTOS), col[0]),
+        posicao=escolha("Posição nas barras", "posicao", robot.POSICOES, col[1]),
+        decimal_virgula=col[2].selectbox(
+            "Separador decimal",
+            [",", "."],
+            index=0 if decimal_virgula else 1,
+            key=f"{chave}_u_decimal_{int(decimal_virgula)}",
+            help="Descoberto pelos números das tabelas; troque só se a prévia sair errada.",
+        )
+        == ",",
+        forca_esforco=escolha("Forças nas barras", "forca_esforco", list(robot.FORCAS), col[0]),
+        momento_esforco=escolha(
+            "Momentos nas barras", "momento_esforco", list(robot.MOMENTOS), col[1]
+        ),
+        forca_reacao=escolha("Forças de reação", "forca_reacao", list(robot.FORCAS), col[0]),
+        momento_reacao=escolha(
+            "Momentos de reação", "momento_reacao", list(robot.MOMENTOS), col[1]
+        ),
+    )
+
+
+def _importacao(projeto: Mapping[str, Any], anterior: Mapping[str, Any], chave: str) -> None:
+    """Um campo para tudo: o relatório arrastado e as tabelas coladas, reconhecidas pelo
+    cabeçalho (``core.robot_entrada``). A pessoa só age quando falta alguma tabela."""
+    with st.expander("Enviar a remessa do Robot", expanded=not anterior):
+        st.markdown(
+            "Arraste o **relatório do Robot** (RTF, HTML, TXT ou XLSX) e **cole as tabelas** que "
+            "copiou do Robot (na tabela, Ctrl+A e Ctrl+C). Pode colar várias, uma de cada vez: o "
+            "programa reconhece cada uma pelo cabeçalho, não importa a ordem."
+        )
         arquivos = st.file_uploader(
-            "Tabelas do Robot",
-            type=["xlsx", "csv", "txt", "tsv", "html", "htm", "rtf", "xml"],
+            "Relatório e tabelas do Robot",
+            type=["rtf", "html", "htm", "txt", "tsv", "csv", "xlsx", "xml"],
             accept_multiple_files=True,
             key=f"{chave}_arquivos",
+            help="O relatório completo (Arquivo → Composição de impressão → Salvar) traz quase tudo.",
         )
-        coladas = {}
-        with st.expander("Colar tabelas"):
-            for tipo in robot.ESQUEMAS:
-                texto = st.text_area(
-                    f"Colar {tipo.lower()}", key=f"{chave}_colar_{tipo}", height=76
-                )
-                if texto.strip():
-                    coladas[f"{tipo} colada.tsv"] = texto.encode("utf-8")
-        entradas = [(a.name, a.getvalue()) for a in arquivos] + list(coladas.items())
-        if not entradas:
-            return
-        tabelas = []
-        for nome, conteudo in entradas:
+        chave_lista = f"{chave}_coladas"
+        chave_campo = f"{chave}_colar"
+        coladas: list[str] = st.session_state.setdefault(chave_lista, [])
+
+        def guardar_colagem() -> None:
+            texto = st.session_state.get(chave_campo, "")
+            if texto.strip():
+                st.session_state[chave_lista] = [*st.session_state.get(chave_lista, []), texto]
+            st.session_state[chave_campo] = ""
+
+        st.text_area(
+            "Colar tabela do Robot",
+            key=chave_campo,
+            height=110,
+            on_change=guardar_colagem,
+            placeholder="Cole aqui (Ctrl+V) e clique fora do campo. Repita para cada tabela.",
+            help="Forças da aba Valores, a definição das combinações, reações… qualquer tabela "
+            "copiada do Robot. Também vale colar várias de uma vez.",
+        )
+        tabelas: list[robot.Tabela] = []
+        for arquivo in arquivos:
             try:
-                lidas = _ler_tabelas(nome, conteudo)
+                tabelas.extend(_ler_tabelas(arquivo.name, arquivo.getvalue()))
             except robot.ImportacaoRobotInvalida as erro:
                 st.error(str(erro))
-                continue
-            if not lidas:
-                st.warning(
-                    f"{nome} sem tabelas estruturadas. Vincule o documento na referência do memorial."
+        tabelas_coladas = re_.tabelas_coladas(coladas)
+        if coladas:
+            for n, texto in enumerate(coladas):
+                reconhecidas = [
+                    r.tipo for t in re_.tabelas_coladas([texto]) for r in re_.reconhecer(t)
+                ]
+                col = st.columns([6, 1])
+                col[0].caption(
+                    f"Colagem {n + 1}: "
+                    + (
+                        ", ".join(re_.TIPOS[t] for t in reconhecidas)
+                        if reconhecidas
+                        else "não reconhecida (confira se o cabeçalho foi copiado)"
+                    )
                 )
-            tabelas.extend(lidas)
+                if col[1].button("Remover", key=f"{chave}_remover_{n}", icon=":material/close:"):
+                    st.session_state[chave_lista] = [c for k, c in enumerate(coladas) if k != n]
+                    st.rerun()
+        tabelas.extend(tabelas_coladas)
         if not tabelas:
             return
-        chave_arquivos = hashlib.sha256(
-            "\n".join(f"{t.nome}:{t.assinatura}" for t in tabelas).encode()
-        ).hexdigest()[:20]
-        selecoes = _selecionar_tabelas(
-            tabelas, f"{chave}_{chave_arquivos}", anterior.get("mapeamento", {})
+        forcar: dict[str, str] = st.session_state.setdefault(f"{chave}_forcar", {})
+        remessa = re_.analisar(tabelas, forcar)
+        st.dataframe(
+            pd.DataFrame(
+                [
+                    {
+                        "": _ICONES_CONFERENCIA[i.estado],
+                        "Tabela": i.rotulo,
+                        "Veio de": i.fonte or "—",
+                        "Linhas": str(i.linhas) if i.linhas else "—",
+                        "O que fazer": i.mensagem or ("" if i.estado == re_.OK else "Opcional."),
+                    }
+                    for i in remessa.conferencia
+                ]
+            ),
+            hide_index=True,
+            column_config={"O que fazer": st.column_config.TextColumn(width="large")},
         )
+        for aviso in remessa.avisos:
+            st.warning(aviso)
+        if remessa.ignoradas:
+            st.caption(
+                f"{len(remessa.ignoradas)} tabela(s) do relatório que a importação não usa "
+                "(seções, materiais, tensões…) ficaram de fora."
+            )
+
+        selecoes = remessa.selecoes()
+        with st.expander("Ajustes avançados"):
+            st.caption("Só se a escolha automática não servir.")
+            for tipo, escolhida in remessa.escolhidas.items():
+                opcoes = [escolhida, *remessa.alternativas.get(tipo, ())]
+                if len(opcoes) < 2:
+                    continue
+                nomes = [o.tabela.nome for o in opcoes]
+                pedida = st.selectbox(
+                    f"Fonte de {re_.TIPOS[tipo].lower()}",
+                    nomes,
+                    key=f"{chave}_fonte_{tipo}",
+                    help="Fica a mais completa; troque aqui para usar outra.",
+                )
+                if pedida != escolhida.tabela.nome:
+                    forcar[tipo] = pedida
+                    st.rerun()
+            unidades = _unidades(anterior, remessa.decimal_virgula, chave)
+            if st.toggle(
+                "Escolher tabelas e colunas à mão",
+                key=f"{chave}_manual",
+                help="Mostra a escolha tabela a tabela e coluna a coluna.",
+            ):
+                selecoes = _selecionar_tabelas(
+                    tabelas, f"{chave}_manual_sel", anterior.get("mapeamento", {})
+                )
         col = st.columns(2)
         nome = col[0].text_input(
-            "Nome do modelo no Robot", value=anterior.get("nome", ""), key=f"{chave}_nome"
+            "Nome do modelo",
+            value=anterior.get("nome") or "Modelo do Robot",
+            key=f"{chave}_nome",
+            help="O mesmo nome a cada revisão: o programa reaproveita os perfis e travamentos.",
         )
-        revisao = col[1].text_input("Revisão do modelo no Robot", key=f"{chave}_revisao")
-        with st.expander("Unidades e formato dos números"):
-            st.caption(
-                "Os cabeçalhos com unidade têm prioridade. Confira as unidades das demais colunas."
-            )
-            col = st.columns(3)
-            anterior_unidades = anterior.get("unidades", {})
-
-            def indice(campo: str, opcoes: Sequence[str]) -> int:
-                usada = anterior_unidades.get(campo)
-                return opcoes.index(usada) if usada in opcoes else 0
-
-            unidades = robot.Unidades(
-                comprimento=col[0].selectbox(
-                    "Coordenadas dos nós",
-                    list(robot.COMPRIMENTOS),
-                    index=indice("comprimento", list(robot.COMPRIMENTOS)),
-                    key=f"{chave}_un",
-                ),
-                posicao=col[1].selectbox(
-                    "Posição nas barras",
-                    robot.POSICOES,
-                    index=indice("posicao", robot.POSICOES),
-                    key=f"{chave}_up",
-                ),
-                decimal_virgula=col[2].selectbox(
-                    "Separador decimal em texto",
-                    [",", "."],
-                    index=int(not anterior_unidades.get("decimal_virgula", True)),
-                    key=f"{chave}_ud",
-                )
-                == ",",
-                forca_esforco=col[0].selectbox(
-                    "Forças nas barras",
-                    list(robot.FORCAS),
-                    index=indice("forca_esforco", list(robot.FORCAS)),
-                    key=f"{chave}_uf",
-                ),
-                momento_esforco=col[1].selectbox(
-                    "Momentos nas barras",
-                    list(robot.MOMENTOS),
-                    index=indice("momento_esforco", list(robot.MOMENTOS)),
-                    key=f"{chave}_um",
-                ),
-                forca_reacao=col[0].selectbox(
-                    "Forças de reação",
-                    list(robot.FORCAS),
-                    index=indice("forca_reacao", list(robot.FORCAS)),
-                    key=f"{chave}_ur",
-                ),
-                momento_reacao=col[1].selectbox(
-                    "Momentos de reação",
-                    list(robot.MOMENTOS),
-                    index=indice("momento_reacao", list(robot.MOMENTOS)),
-                    key=f"{chave}_urm",
-                ),
-            )
-        confirmado = st.checkbox(
-            "Os esforços vieram da aba Valores e as reações estão nos eixos globais (Z para cima)",
-            key=f"{chave}_confirmado",
-            help="Confira se todas as tabelas correspondem ao modelo e à revisão informados.",
+        revisao = col[1].text_input(
+            "Revisão",
+            value=re_.proxima_revisao(anterior.get("revisao", "")) if anterior else "A",
+            key=f"{chave}_revisao",
+            help="Sugerida a seguinte à gravada.",
         )
-        assinatura = robot.assinatura_da_remessa(selecoes, unidades, nome.strip(), revisao.strip())
-        chave_previa = f"{chave}_previa"
-        versao = projeto.get(CAMPO_GRAVACAO)
-        if st.button("Conferir tabelas", disabled=not confirmado, icon=":material/fact_check:"):
-            st.session_state.pop(chave_previa, None)
+        st.caption(
+            "Forças, reações e deslocamentos da aba Valores; reações nos eixos globais, com Z "
+            "para cima. A aba de extremos (>> e <<) o programa recusa sozinho."
+        )
+        if st.button(
+            "Conferir e salvar",
+            type="primary",
+            disabled=not remessa.completa,
+            icon=":material/save:",
+            key=f"{chave}_salvar",
+            help="Lê as tabelas, monta as combinações e grava a remessa no projeto.",
+        ):
             try:
                 modelo = robot.importar(selecoes, unidades, nome, revisao, anterior=anterior)
             except robot.ImportacaoRobotInvalida as erro:
                 st.error(str(erro))
-            else:
-                modelo["mapeamento"] = {
-                    tipo: {
-                        "cabecalho": _cabecalho(s.tabela, s.cabecalho),
-                        "colunas": dict(s.colunas),
-                    }
-                    for tipo, s in selecoes.items()
-                }
-                st.session_state[chave_previa] = (assinatura, versao, modelo)
-        previa = st.session_state.get(chave_previa)
-        if previa is None or previa[:2] != (assinatura, versao) or not confirmado:
-            return
-        modelo = previa[2]
-        _prever(modelo)
-        mesma = robot.ativo(projeto) and modelo["assinatura"] == anterior.get("assinatura")
-        if mesma:
-            st.info("Esta remessa já está gravada neste projeto.")
-        if st.button(
-            "Salvar remessa e ativar Robot", type="primary", disabled=mesma, icon=":material/save:"
-        ):
+                return
+            modelo["mapeamento"] = {
+                tipo: {"cabecalho": _cabecalho(s.tabela, s.cabecalho), "colunas": dict(s.colunas)}
+                for tipo, s in selecoes.items()
+            }
+            if robot.ativo(projeto) and modelo["assinatura"] == anterior.get("assinatura"):
+                st.info("Esta remessa já está gravada neste projeto.")
+                return
+            st.session_state[chave_lista] = []
             _gravar(
                 projeto,
                 {robot.CAMPO: modelo, robot.CAMPO_ORIGEM: robot.ROBOT},
@@ -764,6 +820,8 @@ def mostrar_envio(projeto: Mapping[str, Any]) -> None:
             _gravar(projeto, {robot.CAMPO_ORIGEM: robot.ROBOT}, "Modelo ativo: Autodesk Robot")
         return
     cabecalho_do_modelo(modelo)
+    with st.expander("Resumo da remessa gravada"):
+        _prever(modelo)
     dados = robot.dados_do_modelo(modelo)
     plano = pc.plano_do_projeto(projeto)
     chave = f"{chave}_{projeto.get(CAMPO_GRAVACAO)}"
