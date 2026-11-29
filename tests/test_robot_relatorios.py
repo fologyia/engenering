@@ -18,7 +18,7 @@ from core import robot
 from core import robot_integracao as ri
 from core.project_store import obter_projeto_ativo, registrar_calculo_tecnico, salvar_projeto
 from tests.apoio_paginas import abrir
-from tests.test_robot import ARQUIVOS_ROBOT, EXPORTACAO_ROBOT, _ajustar, _modelo
+from tests.test_robot import ARQUIVOS_ROBOT, EXPORTACAO_ROBOT, TIPOS_ROBOT, _ajustar, _modelo
 
 
 def _selecao(esquema, tabela):
@@ -29,10 +29,10 @@ def _selecao(esquema, tabela):
 def test_notas_reais_do_robot_equivalem_ao_txt(extensao):
     doc = EXPORTACAO_ROBOT / f"relatorio.{extensao}"
     extraidas = robot.ler_tabelas(doc.name, doc.read_bytes())
-    tabelas = {e: _selecao(e, t) for e, t in zip(robot.ESQUEMAS, extraidas, strict=True)}
+    tabelas = {e: _selecao(e, t) for e, t in zip(TIPOS_ROBOT, extraidas, strict=True)}
     txt = {
         e: _selecao(e, robot.ler_tabelas(a.name, a.read_bytes())[0])
-        for e, n in zip(robot.ESQUEMAS, ARQUIVOS_ROBOT, strict=True)
+        for e, n in zip(TIPOS_ROBOT, ARQUIVOS_ROBOT, strict=True)
         for a in (EXPORTACAO_ROBOT / f"{n}.txt",)
     }
     modelo = robot.importar(tabelas, robot.Unidades(), "Pórtico", "A")

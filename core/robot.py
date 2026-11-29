@@ -119,6 +119,13 @@ ESQUEMAS = {
         *VETOR,
     ),
     "Reações": (ID_REACAO, NO, CASO, *VETOR),
+    # Tabela "Membros - definição" do Robot: comprimentos de flambagem de cada membro.
+    "Membros": (
+        _coluna("Membro", "Member"),
+        _coluna("Componentes", "Components|Lista de barras|Bar list", opcional=True),
+        _coluna("Ly", "Ly (m)|Buckling length Y|Comprimento de flambagem Y"),
+        _coluna("Lz", "Lz (m)|Buckling length Z|Comprimento de flambagem Z"),
+    ),
 }
 IDENTIFICACOES = {
     "Esforços": (ID_ESFORCO.nome, {"Barra", "Caso", "Posição"}),
@@ -415,8 +422,53 @@ def aco_do_robot(material: str) -> str:
 
 
 def _eixo_do_perfil(perfil: str) -> str:
-    """Nas seções I e H do Robot, o y local é o eixo de maior inércia (Momento 1 = MY)."""
-    return em.EIXO_M1 if perfil.split(" ", 1)[0] in _EIXO_Y_FORTE else ""
+    """Nas seções I e H do Robot, o y local é o eixo de maior inércia (Momento 1 = MY). Na
+    cantoneira de abas iguais os dois eixos geométricos são iguais: qualquer um serve."""
+    if perfil.split(" ", 1)[0] in _EIXO_Y_FORTE:
+        return em.EIXO_M1
+    from core import cantoneiras as ct
+
+    return em.EIXO_M1 if perfil in ct.CATALOGO_CANTONEIRAS else ""
+
+
+def _lista_de_barras(valor: object) -> list[str]:
+    """Lista do Robot: "1para13 16 20para30Por2" → barras 1…13, 16, 20, 22…30."""
+    barras: list[str] = []
+    for termo in _texto(valor).replace(",", " ").split():
+        achado = re.fullmatch(r"(\d+)(?:(?:para|to|a)(\d+)(?:(?:por|by)(\d+))?)?", termo, re.I)
+        if not achado:
+            raise ValueError(f"lista de barras inválida {valor!r}")
+        inicio, fim, passo = int(achado[1]), int(achado[2] or achado[1]), int(achado[3] or 1)
+        barras += [str(n) for n in range(inicio, fim + 1, passo)]
+    return barras
+
+
+def _ler_membros(
+    tabela: Selecao,
+    unidades: Unidades,
+    configuracoes: dict[str, em.ConfiguracaoDoMembro],
+) -> list[str]:
+    """Ly e Lz do Robot nos comprimentos de flambagem das barras: o Ly do Robot é em torno do
+    y local, então vale L_x (eixo forte) quando o eixo forte é o Momento 1 e L_y quando é o 2.
+    Só preenche o que está vazio, para não desfazer o que a pessoa já confirmou."""
+    fy, fz = _fatores(tabela, ("Ly", "Lz"), unidades.comprimento, COMPRIMENTOS)
+    preenchidas = []
+    for numero, linha in tabela.registros():
+        with _na_linha(tabela, numero):
+            if not _texto(linha.get("Membro")).isdigit():
+                continue
+            ly, lz = _numero(linha["Ly"], unidades) * fy, _numero(linha["Lz"], unidades) * fz
+            if not (ly > 0 and lz > 0):
+                continue
+            barras = _lista_de_barras(linha.get("Componentes") or linha["Membro"])
+            for barra in barras:
+                cfg = configuracoes.get(barra)
+                if cfg is None or (cfg.lx_m and cfg.ly_m):
+                    continue
+                forte, fraco = (lz, ly) if cfg.eixo_forte == em.EIXO_M2 else (ly, lz)
+                configuracoes[barra] = replace(cfg, lx_m=cfg.lx_m or forte, ly_m=cfg.ly_m or fraco)
+                preenchidas.append(barra)
+    return preenchidas
 
 
 def _analise(valor: object) -> str:
@@ -1114,6 +1166,9 @@ def importar(
                     caso["analise"] = caso["analise"] or previo.get("analise", "")
                 if caso["definicao"] == previo.get("definicao"):
                     caso["estado"] = caso["estado"] or previo.get("estado", "")
+    comprimentos_do_robot = (
+        _ler_membros(tabelas["Membros"], unidades, configuracoes) if "Membros" in tabelas else []
+    )
     data = em.agora()
     dados = em.EsforcosDoModelo(
         casos={
@@ -1156,6 +1211,7 @@ def importar(
             "casos": casos,
             "envoltorias_ignoradas": envoltorias,
             "combinacoes_por_superposicao": superpostas,
+            "comprimentos_do_robot": comprimentos_do_robot,
             "reacoes": am.para_dicionario(reacoes),
             "geometria": ld.para_dicionario(
                 ld.GeometriaDoModelo(

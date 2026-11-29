@@ -202,6 +202,12 @@ def _prever(modelo: Mapping[str, Any]) -> None:
         ),
         hide_index=True,
     )
+    comprimentos = modelo.get("comprimentos_do_robot") or []
+    if comprimentos:
+        st.caption(
+            f"Comprimentos de flambagem de {len(comprimentos)} barra(s) lidos da tabela Membros do "
+            "Robot (Ly do Robot = L_x no eixo forte; Lz = L_y). Confira em Perfis e parâmetros."
+        )
     superpostas = modelo.get("combinacoes_por_superposicao") or []
     if superpostas:
         st.caption(

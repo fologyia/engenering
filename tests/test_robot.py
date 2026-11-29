@@ -22,12 +22,14 @@ from tests.apoio_paginas import abrir
 
 EXPORTACAO_ROBOT = Path(__file__).parent / "fixtures" / "robot_2027"
 ARQUIVOS_ROBOT = ("nos", "barras", "casos", "combinacoes", "esforcos_5p", "reacoes")
+# Os tipos que esses arquivos de exemplo trazem, na mesma ordem (a tabela Membros é opcional).
+TIPOS_ROBOT = ("Nós", "Barras", "Casos", "Combinações", "Esforços", "Reações")
 
 
 def test_exportacao_nativa_robot_2027_com_cinco_pontos():
     """Pórtico 3D com PP, SC, ELU = 1,25 PP + 1,5 SC e ELS = PP + SC."""
     tabelas = {}
-    for tipo, nome in zip(robot.ESQUEMAS, ARQUIVOS_ROBOT, strict=True):
+    for tipo, nome in zip(TIPOS_ROBOT, ARQUIVOS_ROBOT, strict=True):
         arquivo = EXPORTACAO_ROBOT / f"{nome}.txt"
         (tabela,) = robot.ler_tabelas(arquivo.name, arquivo.read_bytes())
         tabelas[tipo] = robot.Selecao(tabela, 1, robot.colunas_sugeridas(tipo, tabela.linhas[0]))
@@ -263,7 +265,7 @@ def test_cadastro_guiado_importa_registra_e_leva_ao_memorial(banco_com_projeto):
     pagina.switch_page("app_pages/enviar_do_robot.py").run()
     assert not pagina.exception
     chave = f"robot_{projeto['id']}"
-    for tipo, nome in zip(robot.ESQUEMAS, ARQUIVOS_ROBOT, strict=True):
+    for tipo, nome in zip(TIPOS_ROBOT, ARQUIVOS_ROBOT, strict=True):
         texto = (EXPORTACAO_ROBOT / f"{nome}.txt").read_text(encoding="utf-8")
         pagina.text_area(key=f"{chave}_colar_{tipo}").set_value(texto)
     pagina.run()

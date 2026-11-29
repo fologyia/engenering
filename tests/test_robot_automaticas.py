@@ -177,3 +177,28 @@ def test_combinacao_pela_definicao_soma_os_casos_simples():
     assert ["ELU/3", comb.ELU_NORMAL, "1,00 × PP + 1,50 × SC", "Soma dos casos simples"] in (
         quadro["linhas"]
     )
+
+
+def test_comprimentos_de_flambagem_da_tabela_membros():
+    assert robot._lista_de_barras("1para3 5 7para11Por2") == ["1", "2", "3", "5", "7", "9", "11"]
+    texto = BARRAS.replace("IPE 200", "W 200x22.5")
+    (barras,) = robot.ler_tabelas("Barras.txt", texto.encode("utf-8"))
+    membros = (
+        "Membro;Nome;Componentes;Grupo de normas;Seção;Tipo;Ly (m);Lz (m)\n"
+        "1;Pilar_1;1;(N/A);W 200x22.5;Barra simples;3,00;1,50\n"
+        "2;Viga_2;2 3;(N/A);W 200x22.5;Barra simples;4,00;2,00\n"
+    )
+    (tabela,) = robot.ler_tabelas("Membros.txt", membros.encode("utf-8"))
+    selecoes = _selecoes(_esforcos())
+    selecoes["Barras"] = robot.Selecao(
+        barras, 1, robot.colunas_sugeridas("Barras", barras.linhas[0])
+    )
+    selecoes["Membros"] = robot.Selecao(
+        tabela, 1, robot.colunas_sugeridas("Membros", tabela.linhas[0])
+    )
+    modelo = robot.importar(selecoes, robot.Unidades(), "Pórtico", "A")
+    membros_cfg = robot.dados_do_modelo(modelo).membros
+    # Ly do Robot é em torno do y local, o eixo forte do W (Momento 1): vale L_x.
+    assert (membros_cfg["1"].lx_m, membros_cfg["1"].ly_m) == (3.0, 1.5)
+    assert (membros_cfg["3"].lx_m, membros_cfg["3"].ly_m) == (4.0, 2.0)
+    assert modelo["comprimentos_do_robot"] == ["1", "2", "3"]
