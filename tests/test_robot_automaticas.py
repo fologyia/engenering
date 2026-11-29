@@ -202,3 +202,51 @@ def test_comprimentos_de_flambagem_da_tabela_membros():
     assert (membros_cfg["1"].lx_m, membros_cfg["1"].ly_m) == (3.0, 1.5)
     assert (membros_cfg["3"].lx_m, membros_cfg["3"].ly_m) == (4.0, 2.0)
     assert modelo["comprimentos_do_robot"] == ["1", "2", "3"]
+
+
+def _com_definicao_e_deslocamentos():
+    selecoes = _selecoes(_esforcos())
+    definicao = (
+        "Combinações/Comp.;Definição\n"
+        "ELU/ 1;1*1.25 + 2*1.50\n"
+        "ELU/ 2;1*1.00 + 2*1.00\n"
+        "ELU/ 3;1*1.00 + 2*1.50\n"
+        "ELS/ 2;1*1.00 + 2*0.40\n"
+    )
+    deslocamentos = (
+        "Nó/Caso;UX (mm);UY (mm);UZ (mm);RX (Rad);RY (Rad);RZ (Rad)\n"
+        "2/ 1;1,0;0,0;-0,5;0;0;0\n"
+        "2/ 2;2,0;1,0;-1,0;0;0;0\n"
+        "2/ ELU+;9,0;9,0;9,0;0;0;0\n"
+        "3/ 1;0,5;0,0;-0,2;0;0;0\n"
+        "3/ 2;1,0;0,0;-0,4;0;0;0\n"
+    )
+    for tipo, texto in (("Combinações", definicao), ("Deslocamentos", deslocamentos)):
+        (tabela,) = robot.ler_tabelas(f"{tipo}.txt", texto.encode("utf-8"))
+        selecoes[tipo] = robot.Selecao(tabela, 1, robot.colunas_sugeridas(tipo, tabela.linhas[0]))
+    return robot.importar(selecoes, robot.Unidades(), "Pórtico", "A")
+
+
+def test_reacoes_das_combinacoes_pela_soma_para_a_placa_de_base():
+    modelo = _com_definicao_e_deslocamentos()
+    reacoes = ri.reacoes_combinadas(modelo, pc.PlanoDeCargas(()), 1, comb.ELU_NORMAL)
+    elu3 = next(v for k, v in reacoes.items() if "3/3" in k)
+    assert elu3[2] == pytest.approx(1.0 * 9.0 + 1.5 * 18.0)  # FZ do nó 1
+    assert not any(k.startswith("Robot 3 ") for k in reacoes)  # a família não tem reação própria
+    assert set(rb.montar_do_robot(modelo).casos) == {"1", "2"}  # o civil continua com os simples
+
+
+def test_deslocamentos_de_servico_pela_soma_e_limite_anglo():
+    from core import criterio_anglo as ca
+    from core import robot_deslocamentos as rdl
+
+    modelo = _com_definicao_e_deslocamentos()
+    assert modelo["deslocamentos"]["6/2"]["2"] == pytest.approx([1.0 + 0.8, 0.4, -0.5 - 0.4])
+    assert "4" not in modelo["deslocamentos"]  # ELU+ é envoltória
+    assert rdl.familias_de_servico(modelo) == {"3": "ELU", "6": "ELS"}
+    limite = ca.LimiteDeDeslocamento("Teste", 400, base="H")
+    linhas = rdl.horizontais(modelo, "6", limite)
+    no2 = next(r for r in linhas if r.elemento == "Nó 2")
+    assert no2.referencia_m == pytest.approx(3.0)
+    assert no2.deslocamento_mm == pytest.approx((1.8**2 + 0.4**2) ** 0.5)
+    assert no2.limite_mm == pytest.approx(7.5) and no2.status == rdl.OK

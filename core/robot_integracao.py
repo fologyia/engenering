@@ -234,13 +234,15 @@ def reacoes_combinadas(
     }
     if modelo["origem_combinacoes"] == robot.ROBOT:
         saida = {}
-        filhos = {c.split("/")[0] for c in valores if "/" in c}
+        # A família (ELU) de uma combinação automática não tem reação própria: valem as
+        # componentes ELU/1, ELU/2…
+        filhos = {c.split("/")[0] for c in (*valores, *modelo["casos"]) if "/" in c}
         esforcos = modelo["esforcos"]["casos"]
         for codigo, caso in modelo["casos"].items():
             if (
                 caso["tipo"] != "Combinações"
                 or caso["estado"] != estado
-                or (codigo in filhos and codigo not in esforcos)
+                or (codigo in filhos and (codigo not in esforcos or codigo not in valores))
             ):
                 continue
             if codigo not in valores:

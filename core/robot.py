@@ -78,6 +78,7 @@ ID_ESFORCO = _coluna(
     opcional=True,
 )
 ID_REACAO = _coluna("Identificação da reação", "Nó/Caso|Node/Case", opcional=True)
+DESLOCAMENTOS = tuple(_coluna(c, f"D{c[-1]}|{c[-1]}|{c.capitalize()}") for c in ("UX", "UY", "UZ"))
 NATUREZA = _coluna(
     "Natureza", "Nature|Load nature|Case nature|Natureza do caso|Tipo", opcional=True
 )
@@ -119,6 +120,16 @@ ESQUEMAS = {
         *VETOR,
     ),
     "Reações": (ID_REACAO, NO, CASO, *VETOR),
+    # Deslocamentos dos nós (Resultados → Deslocamentos, aba Valores), nos eixos globais.
+    "Deslocamentos": (ID_REACAO, NO, CASO, *DESLOCAMENTOS),
+    # Deflexões das barras (Resultados → Deflexões): deslocamento relativo à corda, eixos locais.
+    "Deflexões": (
+        ID_ESFORCO,
+        BARRA,
+        CASO,
+        _coluna("Posição", "Position|Point|Ponto|Abscissa|x|x/L|Rel. position"),
+        *DESLOCAMENTOS,
+    ),
     # Tabela "Membros - definição" do Robot: comprimentos de flambagem de cada membro.
     "Membros": (
         _coluna("Membro", "Member"),
@@ -130,6 +141,8 @@ ESQUEMAS = {
 IDENTIFICACOES = {
     "Esforços": (ID_ESFORCO.nome, {"Barra", "Caso", "Posição"}),
     "Reações": (ID_REACAO.nome, {"Nó", "Caso"}),
+    "Deslocamentos": (ID_REACAO.nome, {"Nó", "Caso"}),
+    "Deflexões": (ID_ESFORCO.nome, {"Barra", "Caso", "Posição"}),
 }
 
 
@@ -703,12 +716,12 @@ def _ler_casos(tabelas: Mapping[str, Selecao], unidades: Unidades) -> dict[str, 
                 }
     _marcar_combinacoes_automaticas(casos)
     for codigo, caso in casos.items():
-        familia = casos.get(codigo.split("/")[0]) if "/" in codigo else None
-        if familia and familia.get("automatica"):
+        mae = casos.get(codigo.split("/")[0]) if "/" in codigo else None
+        if mae and mae.get("automatica"):
             caso["automatica"] = True
-            caso["estado"] = caso["estado"] or familia["estado"]
-            caso["analise"] = caso["analise"] or familia["analise"]
-            caso["analise_robot"] = caso["analise_robot"] or familia.get("analise_robot", "")
+            caso["estado"] = caso["estado"] or mae["estado"]
+            caso["analise"] = caso["analise"] or mae["analise"]
+            caso["analise_robot"] = caso["analise_robot"] or mae.get("analise_robot", "")
     if not any(c["tipo"] == "Casos" for c in casos.values()):
         raise ImportacaoRobotInvalida("A remessa precisa de pelo menos um caso simples.")
     return casos
@@ -824,6 +837,134 @@ def _por_superposicao(
             caso["por_superposicao"] = True
             montadas.append(codigo)
     return montadas
+
+
+def _vetor_mm(tabela: Selecao, linha: Mapping[str, Any], unidades: Unidades) -> tuple[float, ...]:
+    fatores = _fatores(tabela, ("UX", "UY", "UZ"), "mm", COMPRIMENTOS)
+    return tuple(
+        _numero(linha[c], unidades) * f * 1000
+        for c, f in zip(("UX", "UY", "UZ"), fatores, strict=True)
+    )
+
+
+def _ler_deslocamentos(
+    tabela: Selecao, unidades: Unidades, nos: Mapping[int, Any], casos: dict[str, dict[str, Any]]
+) -> dict[str, dict[str, list[float]]]:
+    """Deslocamento global de cada nó, caso a caso, em mm."""
+    _recusar_extremos(tabela)
+    saida: dict[str, dict[str, list[float]]] = defaultdict(dict)
+    for numero, linha in tabela.registros():
+        with _na_linha(tabela, numero):
+            if ID_REACAO.nome in linha:
+                identificacao = _texto(linha[ID_REACAO.nome])
+                if not re.match(r"^\s*\d+\s*/", identificacao):
+                    continue  # linhas de máximo, mínimo e soma
+                id_no, id_caso = _separar_identificacao(identificacao, 2)
+            else:
+                id_no, id_caso = linha["Nó"], linha["Caso"]
+            no = _inteiro(id_no)
+            if no not in nos:
+                raise ValueError(f"nó {no} ausente da tabela de nós")
+            caso = _caso_do_resultado(id_caso, None, casos)
+            if caso is not None:
+                saida[caso][str(no)] = list(_vetor_mm(tabela, linha, unidades))
+    return dict(saida)
+
+
+def _ler_deflexoes(
+    tabela: Selecao,
+    unidades: Unidades,
+    corpos: Mapping[str, ld.CorpoDoModelo],
+    barras: Mapping[str, Mapping[str, Any]],
+    casos: dict[str, dict[str, Any]],
+) -> dict[str, dict[str, dict[str, list[float]]]]:
+    """Deflexão de cada barra (relativa à corda, eixos locais), caso → barra → x/L, em mm."""
+    _recusar_extremos(tabela)
+    unidade_posicao = _unidade_da_posicao(tabela, unidades.posicao)
+    agrupada = tabela.colunas.get(ID_ESFORCO.nome)
+    saida: dict[str, dict[str, dict[str, list[float]]]] = defaultdict(lambda: defaultdict(dict))
+    for numero, linha in tabela.registros():
+        with _na_linha(tabela, numero):
+            if agrupada is None:
+                id_barra, ponto, id_caso = linha["Barra"], linha["Posição"], linha["Caso"]
+            else:
+                texto = _texto(linha[ID_ESFORCO.nome])
+                if not re.match(r"^\s*\d+\s*/", texto):
+                    continue
+                id_barra, ponto, id_caso = _separar_identificacao(texto, 3)
+            barra = str(_inteiro(id_barra))
+            if barra not in corpos:
+                raise ValueError(f"barra {barra} ausente da tabela de barras")
+            caso = _caso_do_resultado(id_caso, None, casos)
+            if caso is None:
+                continue
+            comprimento = corpos[barra].comprimento_m
+            posicao = (
+                _posicao(linha["Posição"], unidade_posicao, unidades, comprimento)
+                if "Posição" in linha
+                else _posicao_na_identificacao(
+                    ponto,
+                    barras[barra],
+                    por_posicao=False,
+                    unidade=unidade_posicao,
+                    unidades=unidades,
+                    comprimento=comprimento,
+                )
+            )
+            saida[caso][barra][posicao] = list(_vetor_mm(tabela, linha, unidades))
+    return {c: {b: dict(p) for b, p in v.items()} for c, v in saida.items()}
+
+
+def _soma_de_vetores(
+    casos: Mapping[str, dict[str, Any]], valores: dict[str, Any], folhas: int
+) -> None:
+    """Superposição nos deslocamentos (folhas=1: nó) e nas deflexões (folhas=2: barra, ponto)."""
+
+    def combinar(partes: list[Any], fatores: list[float], nivel: int) -> Any:
+        if nivel == 0:
+            return [
+                math.fsum(f * p[i] for p, f in zip(partes, fatores, strict=True)) for i in range(3)
+            ]
+        chaves = set.intersection(*(set(p) for p in partes))
+        return {k: combinar([p[k] for p in partes], fatores, nivel - 1) for k in chaves}
+
+    for codigo, caso in casos.items():
+        fatores = caso.get("componentes") or {}
+        if caso["tipo"] != "Combinações" or codigo in valores or not fatores:
+            continue
+        if any(casos[c]["analise"] != LINEAR or c not in valores for c in fatores):
+            continue
+        valores[codigo] = combinar([valores[c] for c in fatores], list(fatores.values()), folhas)
+
+
+def _reacoes_por_superposicao(
+    casos: Mapping[str, dict[str, Any]], reacoes: am.ApoiosDoModelo
+) -> am.ApoiosDoModelo:
+    """As reações de cada combinação que veio só com a definição: soma das reações dos casos
+    simples com os fatores, nó a nó (análise linear). A placa de base usa as combinações."""
+    novos = dict(reacoes.casos)
+    for codigo, caso in casos.items():
+        fatores = caso.get("componentes") or {}
+        if caso["tipo"] != "Combinações" or codigo in novos or not fatores:
+            continue
+        if any(casos[c]["analise"] != LINEAR or c not in reacoes.casos for c in fatores):
+            continue
+        por_caso = {c: {n.no: n for n in reacoes.casos[c].nos} for c in fatores}
+        nos = set.intersection(*(set(v) for v in por_caso.values()))
+        linhas = []
+        for no in sorted(nos):
+            primeiro = next(iter(por_caso.values()))[no]
+
+            def soma(campo: str, i: int, no: int = no, por_caso=por_caso, fatores=fatores) -> float:
+                return math.fsum(f * getattr(por_caso[c][no], campo)[i] for c, f in fatores.items())
+
+            forca = (soma("forca_N", 0), soma("forca_N", 1), soma("forca_N", 2))
+            momento = (soma("momento_Nm", 0), soma("momento_Nm", 1), soma("momento_Nm", 2))
+            linhas.append(am.ReacaoNoNo(no, primeiro.ponto, forca, momento))
+        if linhas:
+            fonte = "Soma das reações dos casos simples com os fatores da combinação"
+            novos[codigo] = am.ApoiosDoCaso(codigo, caso["nome"], fonte, tuple(linhas))
+    return am.ApoiosDoModelo(novos)
 
 
 def _codigo_pelo_nome(texto: str, casos: Mapping[str, Mapping[str, Any]]) -> str | None:
@@ -1145,7 +1286,21 @@ def importar(
     casos = _ler_casos(tabelas, unidades)
     esforcos = _ler_esforcos(tabelas["Esforços"], unidades, corpos, barras, casos)
     superpostas = _por_superposicao(casos, esforcos)
-    reacoes = _ler_reacoes(tabelas["Reações"], unidades, nos, casos)
+    reacoes = _reacoes_por_superposicao(
+        casos, _ler_reacoes(tabelas["Reações"], unidades, nos, casos)
+    )
+    deslocamentos = (
+        _ler_deslocamentos(tabelas["Deslocamentos"], unidades, nos, casos)
+        if "Deslocamentos" in tabelas
+        else {}
+    )
+    deflexoes = (
+        _ler_deflexoes(tabelas["Deflexões"], unidades, corpos, barras, casos)
+        if "Deflexões" in tabelas
+        else {}
+    )
+    _soma_de_vetores(casos, deslocamentos, 1)
+    _soma_de_vetores(casos, deflexoes, 2)
     envoltorias = [f"{k} · {c['nome']}" for k, c in casos.items() if c["tipo"] == ENVOLTORIA]
     casos = {k: c for k, c in casos.items() if c["tipo"] != ENVOLTORIA}
     mesmo_modelo = anterior.get("nome") == nome
@@ -1212,6 +1367,8 @@ def importar(
             "envoltorias_ignoradas": envoltorias,
             "combinacoes_por_superposicao": superpostas,
             "comprimentos_do_robot": comprimentos_do_robot,
+            "deslocamentos": deslocamentos,
+            "deflexoes": deflexoes,
             "reacoes": am.para_dicionario(reacoes),
             "geometria": ld.para_dicionario(
                 ld.GeometriaDoModelo(
@@ -1377,12 +1534,12 @@ def _combinacoes_robot(
             )
         ]
     if sem_estado:
-        nomes = dict.fromkeys(
+        rotulos = dict.fromkeys(
             casos.get(c.split("/")[0], casos[c])["nome"] if casos[c].get("automatica") else c
             for c in sem_estado
         )
         raise ImportacaoRobotInvalida(
-            f"Classifique o estado-limite das combinações {', '.join(nomes)}."
+            f"Classifique o estado-limite das combinações {', '.join(str(r) for r in rotulos)}."
         )
     escolhidas = {codigo: caso for codigo, caso in combinacoes.items() if caso["estado"] in estados}
     ausentes = [e for e in estados if all(c["estado"] != e for c in escolhidas.values())]

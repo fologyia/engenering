@@ -16,16 +16,19 @@ from components.project_tools import botao_registrar_calculo
 from components.verification_table import mostrar_tabela_verificacoes
 from core import apoios_do_modelo as am
 from core import cantoneiras as ct
+from core import criterio_anglo as ca
 from core import esforcos_modelo as em
 from core import load_combinations as comb
 from core import plano_de_cargas as pc
 from core import reacoes_nas_bases as rb
 from core import robot
+from core import robot_deslocamentos as rdl
 from core import robot_integracao as ri
 from core import section_catalog as sc
 from core import verificacao_barras as vb
 from core.column_buckling import NORMAS
 from core.project_store import CAMPO_GRAVACAO, obter_projeto_ativo
+from core.technical_records import criar_registro_tecnico
 
 
 @st.cache_data(ttl=600, max_entries=12, show_spinner=False)
@@ -792,6 +795,118 @@ def mostrar_esforcos(projeto: Mapping[str, Any]) -> None:
     plano = pc.plano_do_projeto(projeto)
     chave = f"robot_{projeto['id']}_{projeto.get(CAMPO_GRAVACAO)}"
     _verificacoes(projeto, modelo, dados, plano, chave)
+    _deslocamentos(projeto, modelo, dados, chave)
+
+
+def _limite(nome: str, opcoes: Sequence[ca.LimiteDeDeslocamento], padrao: str, chave: str):
+    return st.selectbox(
+        nome,
+        list(opcoes),
+        index=next((i for i, o in enumerate(opcoes) if o.descricao == padrao), 0),
+        format_func=lambda o: (
+            f"{o.descricao} · {o.texto}" + (f" ({o.condicao})" if o.condicao else "")
+        ),
+        key=chave,
+        help="Limites de deslocamento do critério Anglo (Tabelas 3 e 4).",
+    )
+
+
+def _deslocamentos(
+    projeto: Mapping[str, Any], modelo: Mapping[str, Any], dados: em.EsforcosDoModelo, chave: str
+) -> None:
+    st.subheader("Deslocamentos em serviço (ELS)")
+    familias = rdl.familias_de_servico(modelo)
+    if not familias:
+        st.info(
+            "Envie a tabela de Deslocamentos dos nós (aba Valores) e, para a flecha das vigas, a "
+            "de Deflexões das barras, com os casos simples e a definição das combinações."
+        )
+        return
+    padrao = next((f for f, n in familias.items() if n.casefold().startswith(("els", "sls"))), None)
+    familia = st.selectbox(
+        "Combinações de serviço",
+        list(familias),
+        index=list(familias).index(padrao) if padrao else 0,
+        format_func=lambda f: f"{familias[f]} (todas as componentes)",
+        key=f"{chave}_els_familia",
+        help="Família de combinações do Robot usada para os deslocamentos (em geral a ELS).",
+    )
+    col = st.columns(2)
+    with col[0]:
+        lim_h = _limite(
+            "Limite horizontal dos pilares",
+            ca.DESLOCAMENTOS_HORIZONTAIS,
+            "Colunas ao nível das plataformas de equipamentos",
+            f"{chave}_els_h",
+        )
+    with col[1]:
+        lim_v = _limite(
+            "Limite vertical das vigas",
+            ca.DESLOCAMENTOS_VERTICAIS,
+            "Vigas de piso principais",
+            f"{chave}_els_v",
+        )
+    horizontais = rdl.horizontais(modelo, familia, lim_h)
+    vigas = [b for b, c in dados.membros.items() if c.tipo == "Viga"]
+    verticais = rdl.flechas(modelo, familia, lim_v, vigas)
+    tabelas = []
+    if horizontais:
+        st.markdown(f"**Deslocamento horizontal dos nós** · {lim_h.texto}, H acima da base")
+        st.dataframe(
+            pd.DataFrame(rdl.linhas_da_tabela(horizontais[:30]), columns=rdl.CABECALHOS),
+            hide_index=True,
+        )
+        tabelas.append(
+            {
+                "legenda": f"Deslocamento horizontal dos nós ({familias[familia]}), limite "
+                f"{lim_h.texto} — {lim_h.descricao}.",
+                "cabecalhos": rdl.CABECALHOS,
+                "linhas": rdl.linhas_da_tabela(horizontais[:15]),
+            }
+        )
+    if verticais:
+        st.markdown(f"**Flecha das vigas** · {lim_v.texto}, relativa à corda da barra")
+        st.dataframe(
+            pd.DataFrame(rdl.linhas_da_tabela(verticais[:30]), columns=rdl.CABECALHOS),
+            hide_index=True,
+        )
+        tabelas.append(
+            {
+                "legenda": f"Flecha das vigas ({familias[familia]}), limite {lim_v.texto} — "
+                f"{lim_v.descricao}. L é o comprimento da barra no modelo.",
+                "cabecalhos": rdl.CABECALHOS,
+                "linhas": rdl.linhas_da_tabela(verticais[:15]),
+            }
+        )
+    elif vigas:
+        st.caption(
+            "Para a flecha das vigas, envie a tabela Deflexões do Robot (Resultados → Deflexões, aba "
+            "Valores, com pontos de divisão): os deslocamentos dos nós não mostram o meio do vão."
+        )
+    if not tabelas:
+        return
+    todas = [*horizontais, *verticais]
+    reprovadas = [r for r in todas if r.status != rdl.OK]
+    registro = criar_registro_tecnico(
+        modulo="Deslocamentos em serviço",
+        modulo_id="deslocamentos_robot",
+        titulo="Deslocamentos em serviço do modelo do Robot",
+        status="Não atende" if reprovadas else "Atende",
+        resumo=f"{len(todas)} elemento(s) verificados, {len(reprovadas)} acima do limite.",
+        entradas={
+            "combinacoes_servico": familias[familia],
+            "limite_horizontal": f"{lim_h.descricao} · {lim_h.texto}",
+            "limite_vertical": f"{lim_v.descricao} · {lim_v.texto}",
+        },
+        resultados={"tabelas_memorial": tabelas},
+        metodo="Maior deslocamento entre as combinações de serviço do Robot; flecha relativa à "
+        "corda da barra; limites do critério Anglo (Tabelas 3 e 4).",
+    )
+    botao_registrar_calculo(
+        ri.registrar(registro, ri.fonte(projeto, finalidade="deslocamentos")),
+        key=f"{chave}_registrar_els",
+        identificar_peca=False,
+    )
 
 
 def mostrar_fundacoes(projeto: Mapping[str, Any]) -> None:
