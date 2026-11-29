@@ -30,7 +30,7 @@ def test_grupos_na_ordem_do_trabalho_e_com_descricao():
     assert nomes[:8] == [
         "Projeto",
         "Cargas e vento",
-        "Modelo SolidWorks",
+        "Modelo estrutural",
         "Estrutura metálica",
         "Entrega",
         "Mecânica",

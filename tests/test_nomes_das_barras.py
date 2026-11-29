@@ -886,7 +886,7 @@ def test_roteiro_e_menu_levam_a_pagina():
     from core import roteiro as rt
 
     item = nv.item_da_pagina("app_pages/nomes_das_barras.py")
-    assert item is not None and nv.grupo_da_pagina("nomes_das_barras").nome == "Modelo SolidWorks"
+    assert item is not None and nv.grupo_da_pagina("nomes_das_barras").nome == "Modelo estrutural"
     passo = rt.PASSOS[2]
     assert "renomear_corpos" in " ".join(passo.fazer) and "Nomes das barras" in " ".join(
         passo.fazer

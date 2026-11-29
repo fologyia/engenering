@@ -49,8 +49,8 @@ from core.project_store import obter_projeto_ativo
 configurar_pagina("Esforços do modelo", ":material/upload_file:")
 cabecalho_pagina(
     "Esforços do modelo",
-    "Importe os resultados do SolidWorks ou as tabelas do Autodesk Robot e verifique as barras "
-    "e as reações do modelo.",
+    "Envie os resultados do SolidWorks e verifique as barras do modelo ativo (SolidWorks ou "
+    "Autodesk Robot).",
     categoria="Gestão industrial",
     icone=":material/upload_file:",
     cor="violet",
@@ -68,24 +68,20 @@ if projeto is None:
     )
     st.stop()
 
-chave_fonte = f"modelo_fonte_{projeto['id']}"
-if st.query_params.pop("fonte", None) == "robot":
-    st.session_state[chave_fonte] = robot.ROBOT
-fonte = st.radio(
-    "Fonte da importação",
-    [robot.SOLIDWORKS, robot.ROBOT],
-    index=int(robot.ativo(projeto)),
-    horizontal=True,
-    key=chave_fonte,
-    help="Escolha o formato das tabelas que você quer importar e o modelo a verificar.",
-)
-if fonte == robot.ROBOT:
-    with secao_protegida("Tabelas e resultados do Robot"):
+if robot.ativo(projeto):
+    st.caption("Origem do modelo: **Autodesk Robot**.")
+    st.page_link(
+        "app_pages/origem_do_modelo.py", label="Trocar a origem", icon=":material/swap_horiz:"
+    )
+    with secao_protegida("Verificação das barras do Robot"):
         robot_ui.mostrar_esforcos(projeto)
     st.stop()
-if robot.ativo(projeto):
-    robot_ui.ativar_solidworks(projeto)
-    st.stop()
+st.caption("Origem do modelo: **SolidWorks Simulation**.")
+st.page_link(
+    "app_pages/origem_do_modelo.py",
+    label="Usar o Autodesk Robot",
+    icon=":material/swap_horiz:",
+)
 
 plano = pc.plano_do_projeto(projeto)
 # O modelo como o programa o usa: o gravado, com o que tem prova nos arquivos já consertado

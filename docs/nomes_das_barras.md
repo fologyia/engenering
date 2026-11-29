@@ -1,6 +1,6 @@
 # Nomes das barras
 
-Página **Nomes das barras** (grupo Modelo SolidWorks), núcleo em `core/papel_pelo_nome.py` (o
+Página **Nomes das barras** (grupo Modelo estrutural), núcleo em `core/papel_pelo_nome.py` (o
 padrão e a leitura) e `core/nomes_das_barras.py` (a sugestão, o arquivo da macro, o relatório),
 macro `macros_solidworks/renomear_corpos.bas`.
 

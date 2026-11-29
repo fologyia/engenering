@@ -25,7 +25,7 @@ cabecalho_pagina(
     "Pilares do modelo",
     "Todos os pilares do modelo do SolidWorks verificados de uma vez: os travamentos de cada um "
     "saem do esqueleto, em x e em y, e cada trecho recebe o seu K.",
-    categoria="Modelo SolidWorks",
+    categoria="Modelo estrutural",
     icone=":material/view_column:",
     cor="blue",
     acoes=(

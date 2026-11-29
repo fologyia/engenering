@@ -36,7 +36,7 @@ cabecalho_pagina(
     "Dê a cada pilar, viga, contraventamento e chapa do SolidWorks um nome que diz o que a peça é "
     "e onde está (P-A1, V-N1-A1-A2): o programa passa a ler o papel pelo nome, sem adivinhar pela "
     "posição, e cada resultado fica fácil de achar no modelo.",
-    categoria="Modelo SolidWorks",
+    categoria="Modelo estrutural",
     icone=":material/label:",
     cor="blue",
     acoes=(

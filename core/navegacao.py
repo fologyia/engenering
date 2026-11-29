@@ -3,7 +3,7 @@
 A barra lateral (:mod:`components.menu_lateral`), a Visão geral (``app_pages/inicio.py``) e o selo
 de grupo no topo de cada página (:func:`components.ui.cabecalho_pagina`) leem daqui, então os três
 dizem sempre a mesma coisa. A ordem dos grupos segue o roteiro do projeto (:mod:`core.roteiro`):
-preparar o projeto, levantar as cargas, ler o modelo do SolidWorks, verificar barras, escadas e
+preparar o projeto, levantar as cargas, ler o modelo (SolidWorks ou Robot), verificar barras, escadas e
 ligações e entregar o memorial; os cálculos de máquinas, as seções e as referências ficam por último.
 
 Sem Streamlit.
@@ -48,6 +48,9 @@ VISAO_GERAL = ItemMenu(
     "Acompanhar os indicadores do projeto ativo e acessar os módulos",
 )
 
+ENVIO = "Envio dos dados"
+RESULTADOS = "Resultados do modelo"
+SOLIDWORKS = "Ferramentas do SolidWorks"
 BARRAS = "Barras e vigas"
 LIGACOES = "Ligações e bases"
 COMPLEMENTOS = "Fadiga e incêndio"
@@ -135,54 +138,78 @@ MENU: tuple[GrupoMenu, ...] = (
         ),
     ),
     GrupoMenu(
-        "Modelo SolidWorks",
+        "Modelo estrutural",
         ":material/view_in_ar:",
-        "Ler os esforços do modelo e verificar barras, pilares, fundações e placas de base; "
-        "reações para o projeto civil, sensores, modelo em 3D e lista de material.",
+        "Escolher a origem do modelo (SolidWorks ou Autodesk Robot), enviar os dados, verificar "
+        "as barras e mandar as reações ao civil; ferramentas próprias do SolidWorks.",
         (
             ItemMenu(
-                "app_pages/nomes_das_barras.py",
-                "Nomes das barras",
-                ":material/label:",
-                "Dar a cada barra e chapa do SolidWorks um nome que o programa entende",
-                outros_nomes=("Renomear corpos", "Padrão de nomes"),
+                "app_pages/origem_do_modelo.py",
+                "Origem do modelo",
+                ":material/conversion_path:",
+                "Escolher se o projeto usa o modelo do SolidWorks ou do Autodesk Robot",
+                secao=ENVIO,
+                outros_nomes=("Modelo ativo", "Fonte do modelo"),
+            ),
+            ItemMenu(
+                "app_pages/enviar_do_robot.py",
+                "Enviar do Robot",
+                ":material/publish:",
+                "Enviar as tabelas ou a nota de cálculo do Autodesk Robot",
+                secao=ENVIO,
+                outros_nomes=("Importar do Robot", "Autodesk Robot", "Robot Structural Analysis"),
             ),
             ItemMenu(
                 "app_pages/esforcos_modelo.py",
                 "Esforços do modelo",
                 ":material/upload_file:",
-                "Importar SolidWorks ou Autodesk Robot e verificar barras e fundações",
-            ),
-            ItemMenu(
-                "app_pages/colunas_do_modelo.py",
-                "Pilares do modelo",
-                ":material/view_column:",
-                "Verificar todos os pilares com os travamentos lidos do esqueleto, em x e em y",
-                outros_nomes=("Colunas do modelo",),
+                "Enviar os resultados do SolidWorks e verificar as barras do modelo ativo",
+                secao=ENVIO,
+                outros_nomes=("Enviar do SolidWorks", "Verificação das barras do modelo"),
             ),
             ItemMenu(
                 "app_pages/reacoes_nas_bases.py",
                 "Reações nas bases",
                 ":material/foundation:",
                 "Mandar ao engenheiro civil as forças e momentos de cada pé, caso a caso (Excel)",
+                secao=RESULTADOS,
+            ),
+            ItemMenu(
+                "app_pages/nomes_das_barras.py",
+                "Nomes das barras",
+                ":material/label:",
+                "Dar a cada barra e chapa do SolidWorks um nome que o programa entende",
+                secao=SOLIDWORKS,
+                outros_nomes=("Renomear corpos", "Padrão de nomes"),
+            ),
+            ItemMenu(
+                "app_pages/colunas_do_modelo.py",
+                "Pilares do modelo",
+                ":material/view_column:",
+                "Verificar todos os pilares com os travamentos lidos do esqueleto, em x e em y",
+                secao=SOLIDWORKS,
+                outros_nomes=("Colunas do modelo",),
             ),
             ItemMenu(
                 "app_pages/sensores_do_modelo.py",
                 "Sensores do modelo",
                 ":material/sensors:",
                 "Levar ao memorial a tensão, o deslocamento e o FS dos sensores do SolidWorks",
+                secao=SOLIDWORKS,
             ),
             ItemMenu(
                 "app_pages/modelo_3d.py",
                 "Modelo em 3D",
                 ":material/deployed_code:",
                 "Ver o modelo em 3D com o perfil real, as cargas, as reações e os resultados",
+                secao=SOLIDWORKS,
             ),
             ItemMenu(
                 "app_pages/lista_de_material.py",
                 "Lista de material",
                 ":material/inventory_2:",
                 "Gerar a lista de material e a lista de corte do modelo",
+                secao=SOLIDWORKS,
             ),
         ),
     ),

@@ -14,7 +14,7 @@ streamlit run app.py
 
 O aplicativo abre em `http://localhost:8501`. O menu lateral segue a ordem do trabalho
 (`core/navegacao.py`, a mesma fonte da Visão geral, do título e do selo de cada página):
-**Projeto**, **Cargas e vento**, **Modelo SolidWorks**, **Estrutura metálica** (submenus Barras e
+**Projeto**, **Cargas e vento**, **Modelo estrutural**, **Estrutura metálica** (submenus Barras e
 vigas; Ligações e bases), **Entrega**, **Mecânica** (submenus Peças de máquinas; Tensões e fadiga;
 Fluidos), **Seções e materiais** e **Referências e ajuda**. A busca do menu acha as páginas também
 pelos nomes antigos (Assistente de cargas, Central de relatórios, Estruturas de aço…).
@@ -492,27 +492,32 @@ estudo rodado antes da troca achar cada corpo no esqueleto novo.
 
 ### Esforços do modelo
 
-Para usar o **Autodesk Robot**, abra **Projeto ativo → Cálculos → Importar do Robot** ou
-selecione **Robot** em **Esforços do modelo**. Envie o TXT
-exportado pelo Robot, uma planilha XLSX, CSV ou cole as tabelas. Use as tabelas **Nós** e
-**Barras**, a aba **Info** da tabela de cargas para os casos e a tabela **Combinações**. Na
-aba **Valores** das tabelas de forças e de reações, exporte as seis componentes. Inclua as
-extremidades e os pontos críticos nas barras e exporte as reações nos eixos globais, com Z
-para cima. Confira as colunas, as unidades e a prévia e salve a remessa com a revisão do modelo.
+O grupo **Modelo estrutural** tem três submenus:
 
-Em **Casos e combinações**, escolha os esforços das combinações já calculadas no Robot ou
-vincule os casos simples lineares ao **Plano de cargas** para combinar no Toolkit. Confirme
-os perfis, os eixos fortes, os materiais e os comprimentos de flambagem antes de verificar as
-barras. A página **Reações nas bases** gera o Excel por nó e caso simples. Cadastre o relatório
-do Robot em **Documentos de entrada** e vincule a referência da revisão em **Esforços do modelo**.
+- **Envio dos dados**: **Origem do modelo** (o projeto usa o SolidWorks ou o Autodesk Robot),
+  **Enviar do Robot** e **Esforços do modelo** (envio do SolidWorks e verificação das barras da
+  origem ativa).
+- **Resultados do modelo**: **Reações nas bases**, para os dois modelos.
+- **Ferramentas do SolidWorks**: nomes das barras, pilares do modelo, sensores, modelo em 3D e
+  lista de material. Com o Robot ativo, essas páginas mandam trocar a origem.
 
-Também é possível enviar a nota de cálculo **HTML ou RTF** do Autodesk Robot. Inclua as tabelas
-na composição do relatório ou complete a remessa com os TXT da mesma revisão. Confira na prévia
-qual arquivo forneceu cada tabela. O projeto reaproveita o mapeamento compatível na próxima revisão.
-Em **Casos e combinações**, vincule os casos simples e confirme os fatores para usar **Comparar
-Robot e Toolkit**. Por exemplo, `1:1,25; 2:1,5` indica os fatores dos casos 1 e 2.
+#### Autodesk Robot
 
-Use **Trazer do Robot** para preencher as solicitações em **Placas de base**, **Emendas de
+Em **Enviar do Robot**, envie o TXT exportado pelo Robot, uma planilha XLSX, CSV, cole as tabelas
+ou envie a nota de cálculo **HTML ou RTF**. Use as tabelas **Nós** e **Barras**, a aba **Info** da
+tabela de cargas para os casos e a tabela **Combinações**. Na aba **Valores** das tabelas de forças
+e de reações, exporte as seis componentes. Inclua as extremidades e os pontos críticos nas barras e
+exporte as reações nos eixos globais, com Z para cima. Confira as colunas, as unidades e a prévia
+(ela mostra qual arquivo forneceu cada tabela) e salve a remessa com a revisão do modelo. O
+projeto reaproveita o mapeamento compatível na próxima revisão.
+
+As barras são verificadas com as **combinações já calculadas no Robot**: em **Casos e
+combinações**, basta conferir o estado-limite e o tipo de análise. Combinar os casos simples no
+Toolkit, pelo **Plano de cargas**, fica numa opção avançada. Confirme os perfis, os eixos fortes,
+os materiais e os comprimentos de flambagem e verifique as barras em **Esforços do modelo**.
+Cadastre o relatório do Robot em **Documentos de entrada** e vincule a referência da revisão.
+
+Use **Trazer do modelo** para preencher as solicitações em **Placas de base**, **Emendas de
 pilares**, **Ligações estruturais** e **Aberturas na alma**. A Central de relatórios identifica
 os dados importados que foram usados e indica os registros afetados quando a remessa muda.
 

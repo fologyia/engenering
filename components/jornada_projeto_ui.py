@@ -318,12 +318,16 @@ def renderizar_jornada(
             else:
                 st.caption("Envie as tabelas ou o relatório do Robot para este projeto.")
             st.page_link(
-                "app_pages/esforcos_modelo.py",
-                label="Revisar modelo e verificar barras" if com_robot else "Importar do Robot",
-                icon=":material/upload_file:",
-                query_params={"fonte": "robot"},
+                "app_pages/enviar_do_robot.py",
+                label="Enviar nova revisão" if com_robot else "Enviar do Robot",
+                icon=":material/publish:",
             )
             if com_robot:
+                st.page_link(
+                    "app_pages/esforcos_modelo.py",
+                    label="Verificar as barras",
+                    icon=":material/fact_check:",
+                )
                 st.page_link(
                     "app_pages/reacoes_nas_bases.py",
                     label="Reações nas bases",

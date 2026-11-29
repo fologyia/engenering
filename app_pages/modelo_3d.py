@@ -14,7 +14,7 @@ cabecalho_pagina(
     "O esqueleto do SolidWorks com o perfil real de cada barra, as chapas e os guarda-corpos; as "
     "cargas de um caso, os apoios e as reações; e a cor pelo tipo, perfil, vento, esforço normal "
     "ou aproveitamento.",
-    categoria="Modelo SolidWorks",
+    categoria="Modelo estrutural",
     icone=":material/deployed_code:",
     cor="blue",
     acoes=(

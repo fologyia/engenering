@@ -105,7 +105,7 @@ def _registrar_padrao() -> None:
             titulo="Esforços do modelo",
             versao="1.0",
             pagina="app_pages/esforcos_modelo.py",
-            grupo_navegacao="Modelo SolidWorks",
+            grupo_navegacao="Modelo estrutural",
             ordem=10,
             icone=":material/upload_file:",
             descricao=(
@@ -119,7 +119,7 @@ def _registrar_padrao() -> None:
             titulo="Pilares do modelo",
             versao="1.0",
             pagina="app_pages/colunas_do_modelo.py",
-            grupo_navegacao="Modelo SolidWorks",
+            grupo_navegacao="Modelo estrutural",
             ordem=12,
             icone=":material/view_column:",
             descricao=(
@@ -133,7 +133,7 @@ def _registrar_padrao() -> None:
             titulo="Reações nas bases",
             versao="1.0",
             pagina="app_pages/reacoes_nas_bases.py",
-            grupo_navegacao="Modelo SolidWorks",
+            grupo_navegacao="Modelo estrutural",
             ordem=14,
             icone=":material/foundation:",
             descricao=(
@@ -148,7 +148,7 @@ def _registrar_padrao() -> None:
             titulo="Sensores do modelo",
             versao="1.0",
             pagina="app_pages/sensores_do_modelo.py",
-            grupo_navegacao="Modelo SolidWorks",
+            grupo_navegacao="Modelo estrutural",
             ordem=15,
             icone=":material/sensors:",
             descricao=(
@@ -163,7 +163,7 @@ def _registrar_padrao() -> None:
             titulo="Modelo em 3D",
             versao="1.0",
             pagina="app_pages/modelo_3d.py",
-            grupo_navegacao="Modelo SolidWorks",
+            grupo_navegacao="Modelo estrutural",
             ordem=30,
             icone=":material/deployed_code:",
             descricao=(

@@ -28,7 +28,7 @@ cabecalho_pagina(
     "Sensores do modelo",
     "O quadro dos sensores do gerenciador de casos de carga do SolidWorks (tensão, deslocamento, "
     "fator de segurança…) conferido contra o plano de cargas e verificado para o memorial.",
-    categoria="Modelo SolidWorks",
+    categoria="Modelo estrutural",
     icone=":material/sensors:",
     cor="blue",
     acoes=(("app_pages/esforcos_modelo.py", "Esforços do modelo", ":material/upload_file:"),),

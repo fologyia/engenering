@@ -24,15 +24,16 @@ def _projeto() -> dict[str, Any] | None:
 
 
 def _estado(chave: str) -> str:
-    return st.selectbox("Estado-limite do Robot", comb.COMBINACOES_ULTIMAS, key=f"{chave}_estado")
+    return st.selectbox("Estado-limite", comb.COMBINACOES_ULTIMAS, key=f"{chave}_estado")
 
 
 def _barra(
     modelo: Mapping[str, Any], chave: str, opcoes: Sequence[str] | None = None
 ) -> str | None:
     fichas = modelo["barras"]
+    st.caption(f"Origem: Autodesk Robot · {modelo['nome']} · revisão {modelo['revisao']}")
     return st.selectbox(
-        "Barra no Robot",
+        "Barra do modelo (Robot)",
         list(fichas) if opcoes is None else opcoes,
         format_func=lambda k: (
             f"{k} · {fichas[k]['secao']} · nós {'–'.join(map(str, fichas[k]['nos']))}"
@@ -135,7 +136,7 @@ def registro(
 
 def _eixos(cfg: em.ConfiguracaoDoMembro) -> tuple[int, int]:
     if cfg.eixo_forte not in (em.EIXO_M1, em.EIXO_M2):
-        raise robot.ImportacaoRobotInvalida("Confirme o eixo forte da barra em Esforços do modelo.")
+        raise robot.ImportacaoRobotInvalida("Confirme o eixo forte da barra em Enviar do Robot.")
     return (2, 3) if cfg.eixo_forte == em.EIXO_M1 else (1, 4)
 
 
@@ -146,7 +147,7 @@ def ligacao(chave: str, campos: Mapping[str, str]) -> None:
         return
     modelo = robot.modelo_do_projeto(projeto)
     dados = robot.dados_do_modelo(modelo)
-    with st.expander("Trazer do Robot"):
+    with st.expander("Trazer do modelo"):
         barra = _barra(modelo, chave)
         if barra is None:
             return
@@ -190,7 +191,7 @@ def ligacao(chave: str, campos: Mapping[str, str]) -> None:
             st.session_state.update(valores)
             _salvar_origem(chave, projeto, origem, valores)
 
-        st.button("Aplicar esforços do Robot", key=f"{chave}_aplicar", on_click=aplicar)
+        st.button("Aplicar esforços do modelo", key=f"{chave}_aplicar", on_click=aplicar)
 
 
 def emenda(chave: str, aplicar_casos: Callable[[list[dict[str, Any]], list[str]], None]) -> None:
@@ -199,7 +200,7 @@ def emenda(chave: str, aplicar_casos: Callable[[list[dict[str, Any]], list[str]]
         return
     modelo = robot.modelo_do_projeto(projeto)
     dados = robot.dados_do_modelo(modelo)
-    with st.expander("Trazer do Robot", expanded=True):
+    with st.expander("Trazer do modelo", expanded=True):
         barra = _barra(modelo, chave)
         if barra is None:
             return
@@ -227,7 +228,7 @@ def emenda(chave: str, aplicar_casos: Callable[[list[dict[str, Any]], list[str]]
         ]
         _mostrar(solicitacoes)
         origem = ri.fonte(projeto, barra=barra, linhas=solicitacoes)
-        if st.button("Aplicar combinações do Robot", key=f"{chave}_aplicar"):
+        if st.button("Aplicar combinações do modelo", key=f"{chave}_aplicar"):
             aplicar_casos(
                 linhas, [f"Robot · barra {barra} · {solicitacoes[0].posicao} · {estado}."]
             )
@@ -241,7 +242,7 @@ def placa(chave: str, aplicar_casos: Callable[[str, list[dict[str, Any]]], None]
         return
     modelo = robot.modelo_do_projeto(projeto)
     dados = robot.dados_do_modelo(modelo)
-    with st.expander("Trazer do Robot"):
+    with st.expander("Trazer do modelo"):
         opcoes = [b for b, cfg in dados.membros.items() if cfg.tipo == "Pilar"]
         if not opcoes:
             st.info("Classifique as barras de pilar em Esforços do modelo.")
@@ -321,7 +322,7 @@ def placa(chave: str, aplicar_casos: Callable[[str, list[dict[str, Any]]], None]
             st.session_state["pb_varias"] = "varias"
             _salvar_origem(chave, projeto, origem, entradas)
 
-        st.button("Aplicar combinações do Robot", key=f"{chave}_aplicar", on_click=aplicar)
+        st.button("Aplicar combinações do modelo", key=f"{chave}_aplicar", on_click=aplicar)
 
 
 def aberturas(
@@ -334,7 +335,7 @@ def aberturas(
         return None, {}, True
     modelo = robot.modelo_do_projeto(projeto)
     dados = robot.dados_do_modelo(modelo)
-    with st.expander("Trazer do Robot"):
+    with st.expander("Trazer do modelo"):
         barra = _barra(modelo, chave)
         if barra is None:
             return None, {}, True

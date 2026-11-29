@@ -25,7 +25,6 @@ from core import section_catalog as sc
 from core import verificacao_barras as vb
 from core.column_buckling import NORMAS
 from core.project_store import CAMPO_GRAVACAO, obter_projeto_ativo
-from core.technical_records import criar_registro_tecnico
 
 
 @st.cache_data(ttl=600, max_entries=12, show_spinner=False)
@@ -48,14 +47,6 @@ def _gravar(
         campos, motivo, gravacao_esperada=projeto.get(CAMPO_GRAVACAO), criar_revisao=criar_revisao
     ):
         st.rerun()
-
-
-def ativar_solidworks(projeto: Mapping[str, Any]) -> None:
-    st.info(
-        "O Robot é o modelo ativo. Ative o SolidWorks para usar a importação e as verificações do Simulation."
-    )
-    if st.button("Ativar SolidWorks", icon=":material/swap_horiz:"):
-        _gravar(projeto, {robot.CAMPO_ORIGEM: robot.SOLIDWORKS}, "Modelo ativo: SolidWorks")
 
 
 def _cabecalho(tabela: robot.Tabela, linha: int) -> list[str]:
@@ -424,17 +415,18 @@ def _casos(
     projeto: Mapping[str, Any], modelo: Mapping[str, Any], plano: pc.PlanoDeCargas, chave: str
 ) -> None:
     with st.expander("Casos e combinações", expanded=True):
-        origem = st.radio(
-            "Origem das combinações para verificar as barras",
-            [robot.ROBOT, robot.TOOLKIT],
-            index=0 if modelo["origem_combinacoes"] == robot.ROBOT else 1,
-            horizontal=True,
-            key=f"{chave}_origem",
-        )
         st.caption(
-            "Classifique as combinações do Robot pelo estado-limite. Para o Toolkit, "
-            "associe cada caso simples à ação correspondente do Plano de cargas."
+            "As barras são verificadas com as combinações já calculadas no Robot. Confira o "
+            "estado-limite de cada combinação (ELU, ELS…) e o tipo de análise."
         )
+        avancado = st.toggle(
+            "Avançado: combinar os casos simples no Toolkit, pelo Plano de cargas",
+            value=modelo["origem_combinacoes"] == robot.TOOLKIT,
+            key=f"{chave}_avancado",
+            help="Só quando as combinações do Robot não servirem. Cada caso simples linear do "
+            "Robot precisa ser ligado à ação correspondente do Plano de cargas.",
+        )
+        origem = robot.TOOLKIT if avancado else robot.ROBOT
         tabela = pd.DataFrame(
             [
                 {
@@ -445,28 +437,23 @@ def _casos(
                     "Análise": c["analise"],
                     "Estado-limite": c["estado"],
                     "Ação no plano": c["codigo_plano"],
-                    "Definição no Robot": c.get("definicao", ""),
-                    "Fatores confirmados": "; ".join(
-                        f"{id_}:{fator:g}" for id_, fator in c.get("componentes", {}).items()
-                    ),
                 }
                 for codigo, c in modelo["casos"].items()
             ]
         )
+        if not avancado:
+            tabela = tabela.drop(columns=["Ação no plano"])
         editada = st.data_editor(
             tabela,
             hide_index=True,
-            disabled=["ID Robot", "Tipo", "Nome", "Análise no Robot", "Definição no Robot"],
-            key=f"{chave}_casos",
+            disabled=["ID Robot", "Tipo", "Nome", "Análise no Robot"],
+            key=f"{chave}_casos_{int(avancado)}",
             column_config={
                 "Análise": st.column_config.SelectboxColumn(options=list(robot.ANALISES)),
                 "Estado-limite": st.column_config.SelectboxColumn(
                     options=["", *comb.TODOS_OS_ESTADOS]
                 ),
                 "Ação no plano": st.column_config.SelectboxColumn(options=["", *plano.codigos]),
-                "Fatores confirmados": st.column_config.TextColumn(
-                    help="Em cada combinação, informe os IDs dos casos simples e os fatores. Exemplo 1:1,25; 2:1,5."
-                ),
             },
         )
         if st.button(
@@ -476,18 +463,17 @@ def _casos(
                 r["ID Robot"]: {
                     "analise": r["Análise"] or "",
                     "estado": r["Estado-limite"] or "",
-                    "codigo_plano": r["Ação no plano"] or "",
+                    "codigo_plano": (
+                        r["Ação no plano"]
+                        if avancado
+                        else modelo["casos"][r["ID Robot"]]["codigo_plano"]
+                    )
+                    or "",
                 }
                 for r in editada.to_dict("records")
             }
             try:
                 novo = robot.atualizar_casos(modelo, ajustes, origem)
-                for r in editada.to_dict("records"):
-                    if r["Tipo"] == "Combinações":
-                        novo["casos"][r["ID Robot"]]["componentes"] = ri.ler_fatores(
-                            r["Fatores confirmados"] or "",
-                            modelo["casos"],
-                        )
             except robot.ImportacaoRobotInvalida as erro:
                 st.error(str(erro))
             else:
@@ -645,94 +631,6 @@ def _relatorio(projeto: Mapping[str, Any], modelo: Mapping[str, Any], chave: str
             )
 
 
-def _comparacao(
-    projeto: Mapping[str, Any],
-    modelo: Mapping[str, Any],
-    dados: em.EsforcosDoModelo,
-    plano: pc.PlanoDeCargas,
-    chave: str,
-) -> None:
-    painel = st.expander("Comparar Robot e Toolkit", on_change="rerun", key=f"{chave}_comparar")
-    if not painel.open:
-        return
-    with painel:
-        estados = st.multiselect(
-            "Estados-limite a comparar",
-            list(comb.TODOS_OS_ESTADOS),
-            default=[comb.ELU_NORMAL],
-            key=f"{chave}_estados_comparar",
-        )
-        if not estados:
-            return
-        c = ri.comparar(modelo, dados, plano, estados)
-        st.write(
-            f"{len(c.pares)} pares de combinações · {c.pontos} pontos comparados · "
-            f"{len(c.divergencias)} divergências · {c.sem_ponto} pontos sem correspondência"
-        )
-        for aviso in c.sem_par:
-            st.caption(aviso)
-        if not c.pares:
-            st.info("Confirme os fatores e vincule os casos simples ao Plano de cargas.")
-            return
-        colunas = [
-            "Robot",
-            "Toolkit",
-            "Barra",
-            "Posição",
-            "Componente",
-            "Valor Robot",
-            "Valor Toolkit",
-            "Diferença",
-            "Tolerância",
-        ]
-        df = pd.DataFrame(c.divergencias, columns=colunas)
-        if c.maior:
-            st.dataframe(pd.DataFrame([c.maior], columns=colunas), hide_index=True)
-        if c.divergencias:
-            st.dataframe(df.head(100), hide_index=True)
-            st.download_button(
-                "Baixar divergências (CSV)", df.to_csv(index=False), "comparacao_robot_toolkit.csv"
-            )
-        if c.pontos_sem_par:
-            faltantes = pd.DataFrame(c.pontos_sem_par, columns=colunas[:4])
-            st.dataframe(faltantes.head(100), hide_index=True)
-            st.download_button(
-                "Baixar pontos sem par (CSV)",
-                faltantes.to_csv(index=False),
-                "pontos_sem_par_robot_toolkit.csv",
-            )
-        registro = criar_registro_tecnico(
-            modulo="Comparação Robot e Toolkit",
-            modulo_id="comparacao_robot",
-            titulo="Comparação dos esforços Robot e Toolkit",
-            status="Atenção" if c.divergencias or c.sem_par or c.sem_ponto else "Calculado",
-            resumo=f"{len(c.pares)} pares, {len(c.divergencias)} diferenças acima da tolerância.",
-            entradas={"estados_limites": ", ".join(estados)},
-            resultados={
-                "comparacao_robot": c.resumo(),
-                "tabelas_memorial": [
-                    {
-                        "legenda": "Maiores diferenças entre combinações equivalentes.",
-                        "cabecalhos": colunas,
-                        "linhas": [
-                            [str(x) for x in linha]
-                            for linha in (c.divergencias[:12] or ((c.maior,) if c.maior else ()))
-                        ],
-                    }
-                ],
-            },
-            metodo="Comparação por estado-limite, fatores, barra, posição e lado do corte, antes do B₂.",
-            alertas=list(c.sem_par),
-        )
-        botao_registrar_calculo(
-            ri.registrar(
-                registro, ri.fonte(projeto, finalidade="comparacao", origem="Robot e Toolkit")
-            ),
-            key=f"{chave}_registrar_comparacao",
-            identificar_peca=False,
-        )
-
-
 def _verificacoes(
     projeto: Mapping[str, Any],
     modelo: Mapping[str, Any],
@@ -808,29 +706,53 @@ def _verificacoes(
     )
 
 
-def mostrar_esforcos(projeto: Mapping[str, Any]) -> None:
+def cabecalho_do_modelo(modelo: Mapping[str, Any]) -> None:
+    st.subheader(f"{modelo['nome']} · revisão {modelo['revisao']}")
+
+
+def mostrar_envio(projeto: Mapping[str, Any]) -> None:
+    """Enviar do Robot: tabelas ou nota de cálculo, casos, barras e relatório."""
     chave = f"robot_{projeto['id']}"
     modelo = robot.modelo_do_projeto(projeto)
     _importacao(projeto, modelo, chave)
     if not modelo:
         return
     if not robot.ativo(projeto):
-        if st.button("Ativar remessa Robot gravada", icon=":material/swap_horiz:"):
+        st.info("Há uma remessa do Robot gravada, mas o projeto está usando o SolidWorks.")
+        if st.button("Usar o Robot neste projeto", icon=":material/swap_horiz:"):
             _gravar(projeto, {robot.CAMPO_ORIGEM: robot.ROBOT}, "Modelo ativo: Autodesk Robot")
         return
-    st.subheader(f"{modelo['nome']} · revisão {modelo['revisao']}")
+    cabecalho_do_modelo(modelo)
     dados = robot.dados_do_modelo(modelo)
     plano = pc.plano_do_projeto(projeto)
     chave = f"{chave}_{projeto.get(CAMPO_GRAVACAO)}"
     _casos(projeto, modelo, plano, chave)
     _barras(projeto, modelo, dados, chave)
     _relatorio(projeto, modelo, chave)
-    _comparacao(projeto, modelo, dados, plano, chave)
+    st.page_link(
+        "app_pages/esforcos_modelo.py",
+        label="Verificar as barras",
+        icon=":material/fact_check:",
+    )
     st.page_link(
         "app_pages/reacoes_nas_bases.py",
-        label="Quadro de cargas para as fundações",
+        label="Reações nas bases",
         icon=":material/foundation:",
     )
+
+
+def mostrar_esforcos(projeto: Mapping[str, Any]) -> None:
+    """Esforços do modelo com o Robot ativo: envoltória e verificação das barras."""
+    modelo = robot.modelo_do_projeto(projeto)
+    cabecalho_do_modelo(modelo)
+    st.page_link(
+        "app_pages/enviar_do_robot.py",
+        label="Enviar nova revisão, casos e perfis das barras",
+        icon=":material/publish:",
+    )
+    dados = robot.dados_do_modelo(modelo)
+    plano = pc.plano_do_projeto(projeto)
+    chave = f"robot_{projeto['id']}_{projeto.get(CAMPO_GRAVACAO)}"
     _verificacoes(projeto, modelo, dados, plano, chave)
 
 
@@ -844,7 +766,7 @@ def mostrar_fundacoes(projeto: Mapping[str, Any]) -> None:
         st.warning(aviso)
     if not reacoes.acoes:
         st.info(
-            "Importe as reações e confirme o tipo de análise dos casos simples em Esforços do modelo."
+            "Importe as reações e confirme o tipo de análise dos casos simples em Enviar do Robot."
         )
         return
     st.dataframe(

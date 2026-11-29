@@ -30,7 +30,7 @@ cabecalho_pagina(
     "Reações nas bases",
     "A força e o momento de cada pé da estrutura em cada caso de carga (PP, PE, SC, ventos…), "
     "sem combinar, para quem projeta a fundação fazer as combinações dele — em Excel.",
-    categoria="Modelo SolidWorks",
+    categoria="Modelo estrutural",
     icone=":material/foundation:",
     cor="blue",
     acoes=(("app_pages/esforcos_modelo.py", "Esforços do modelo", ":material/upload_file:"),),

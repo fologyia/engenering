@@ -509,7 +509,7 @@ nem majorar** (critério Anglo, item 5.9: quem projeta a fundação faz as combi
 
 ## Reações nas bases para o engenheiro civil (`core/reacoes_nas_bases.py`)
 
-Página própria (**Modelo SolidWorks › Reações nas bases**; atalho na seção 8): de cada pé, em cada
+Página própria (**Modelo estrutural › Reações nas bases**; atalho na seção 8): de cada pé, em cada
 caso importado (PP, PE, SC, W0, W90…), as três forças e os três momentos que a estrutura faz na
 fundação — **característicos, sem combinar nem majorar** (Anglo 5.9): o engenheiro civil combina.
 

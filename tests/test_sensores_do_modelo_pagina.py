@@ -52,7 +52,7 @@ def test_todo_texto_de_ajuda_e_usado():
 
 def test_modulo_registrado_no_grupo_do_modelo():
     modulo = next(m for m in listar_modulos() if m.id == sm.MODULO_ID)
-    assert modulo.pagina == PAGINA and modulo.grupo_navegacao == "Modelo SolidWorks"
+    assert modulo.pagina == PAGINA and modulo.grupo_navegacao == "Modelo estrutural"
 
 
 def test_sem_quadro_a_pagina_explica_de_onde_vem(banco_com_projeto):

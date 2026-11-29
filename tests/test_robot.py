@@ -258,13 +258,10 @@ def test_cadastro_guiado_importa_registra_e_leva_ao_memorial(banco_com_projeto):
     projeto = obter_projeto_ativo()
     secao = f"jornada_secao_{projeto['id']}"
     pagina = abrir("app_pages/gestao_projetos.py", **{secao: "Cálculos"})
-    importar = next(
-        p.proto for p in pagina.get("page_link") if p.proto.label == "Importar do Robot"
-    )
-    assert importar.query_string == "fonte=robot"
-    pagina.query_params["fonte"] = "robot"
-    pagina.switch_page("app_pages/esforcos_modelo.py").run()
-    assert pagina.radio(key=f"modelo_fonte_{projeto['id']}").value == robot.ROBOT
+    importar = next(p.proto for p in pagina.get("page_link") if p.proto.label == "Enviar do Robot")
+    assert importar.page.endswith("enviar_do_robot")
+    pagina.switch_page("app_pages/enviar_do_robot.py").run()
+    assert not pagina.exception
     chave = f"robot_{projeto['id']}"
     for tipo, nome in zip(robot.ESQUEMAS, ARQUIVOS_ROBOT, strict=True):
         texto = (EXPORTACAO_ROBOT / f"{nome}.txt").read_text(encoding="utf-8")
@@ -280,6 +277,8 @@ def test_cadastro_guiado_importa_registra_e_leva_ao_memorial(banco_com_projeto):
     salvo = obter_projeto_ativo()
     assert robot.ativo(salvo)
     assert len(salvo[robot.CAMPO]["barras"]) == 3
+    assert not any("Fatores confirmados" in d.value.columns for d in pagina.dataframe)
+    assert not any(e.label == "Comparar Robot e Toolkit" for e in pagina.expander)
     next(b for b in pagina.button if b.label == "Conferir tabelas").click().run()
     assert next(b for b in pagina.button if b.label == "Salvar remessa e ativar Robot").disabled
 
@@ -301,3 +300,26 @@ def test_cadastro_guiado_importa_registra_e_leva_ao_memorial(banco_com_projeto):
     assert {"Verificação das barras", "Placas de base", "Fundações"} <= set(quadro["Etapa"])
     assert "Pilares" not in quadro["Etapa"].values
     assert quadro.set_index("Etapa").loc["Fundações", "Grupos identificados"].startswith("1 grupo")
+
+
+def test_origem_do_modelo_troca_entre_robot_e_solidworks(banco_com_projeto):
+    projeto = obter_projeto_ativo()
+    salvar_projeto({**projeto, robot.CAMPO: _modelo()}, motivo="Robot gravado")
+    pagina = abrir("app_pages/origem_do_modelo.py")
+    assert not pagina.exception
+    pagina.button(key="origem_usar_robot").click().run()
+    assert robot.ativo(obter_projeto_ativo())
+    pagina.button(key="origem_usar_sw").click().run()
+    assert not robot.ativo(obter_projeto_ativo())
+
+
+def test_envio_do_robot_mostra_casos_sem_comparacao(banco_com_projeto):
+    projeto = obter_projeto_ativo()
+    salvar_projeto(
+        {**projeto, robot.CAMPO: _modelo(), robot.CAMPO_ORIGEM: robot.ROBOT}, motivo="Robot"
+    )
+    pagina = abrir("app_pages/enviar_do_robot.py")
+    assert not pagina.exception
+    assert any("Pórtico · revisão A" in h.value for h in pagina.subheader)
+    assert not any(e.label == "Comparar Robot e Toolkit" for e in pagina.expander)
+    assert not pagina.toggle[0].value

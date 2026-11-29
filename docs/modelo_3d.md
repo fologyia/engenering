@@ -10,7 +10,7 @@ profundidade e enquadramento. A mesma cena sai em SVG (páginas) e em PNG (memor
 | PNG | `core/cena_3d_png.py` | o `Desenho2D` pelo Pillow (memorial, botão de baixar) |
 | SVG | `components/cena_3d_svg.py` | o `Desenho2D` em SVG (`st.image`) |
 | Fábricas | `core/cena_do_modelo.py` | esqueleto, chapas, guarda-corpos, cargas do plano, apoios e reações, cores por resultado |
-| Página | `app_pages/modelo_3d.py`, `components/modelo_3d_ui.py` | Modelo SolidWorks › Modelo em 3D |
+| Página | `app_pages/modelo_3d.py`, `components/modelo_3d_ui.py` | Modelo estrutural › Modelo em 3D |
 
 ## Como desenha
 

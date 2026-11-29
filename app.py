@@ -72,11 +72,19 @@ paginas_do_solidworks = {
 if st.session_state["_pagina_atual"] in paginas_do_solidworks and robot.ativo(
     obter_projeto_ativo() or {}
 ):
-    st.info("Esta página usa o modelo do SolidWorks. O projeto está com o Autodesk Robot ativo.")
+    st.info(
+        "Esta é uma ferramenta só do SolidWorks, e o projeto está usando o modelo do Autodesk "
+        "Robot. Para usá-la, troque a origem do modelo."
+    )
+    st.page_link(
+        "app_pages/origem_do_modelo.py",
+        label="Origem do modelo",
+        icon=":material/swap_horiz:",
+    )
     st.page_link(
         "app_pages/esforcos_modelo.py",
-        label="Verificar o modelo ativo",
-        icon=":material/upload_file:",
+        label="Verificar as barras do Robot",
+        icon=":material/fact_check:",
     )
 else:
     executar_pagina(pagina)
