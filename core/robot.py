@@ -62,7 +62,8 @@ NO = _coluna("Nó", "Node|Node no|Nº do nó|Número do nó|No de nó")
 BARRA = _coluna("Barra", "Bar|Member|Bar no|Nº da barra|Número da barra|Elemento")
 CASO = _coluna(
     "Caso",
-    "Case|Load case|Case no|Nº do caso|Número do caso|Caso de carga|Combinação|Combinações|Combinations",
+    "Case|Load case|Case no|Nº do caso|Número do caso|Caso de carga|Combinação|Combinações|Combinations|"
+    "Combinações/Comp.|Combinação/Comp.|Combinations/Comp.|Combination/Comp.",
 )
 NOME = _coluna("Nome", "Nome do caso|Case name|Name|Descrição|Description|Designação|Label")
 ANALISE = _coluna("Análise", "Analysis|Analysis type|Tipo de análise", opcional=True)
@@ -252,6 +253,17 @@ def campos_obrigatorios(tipo: str, mapeadas: Mapping[str, int] | None = None) ->
     return campos
 
 
+_NOME_DA_COMBINACAO = re.compile(r"^\s*[^\W\d][\w+-]*\s*/\s*$")
+
+
+def _componente_junta(linha: tuple[str, ...]) -> tuple[str, ...]:
+    """Na tabela de combinações copiada do Robot, "ELU/" e o número da componente vêm em
+    colunas separadas por uma tabulação: junta de volta em "ELU/1"."""
+    if len(linha) > 1 and _NOME_DA_COMBINACAO.match(linha[0]) and linha[1].strip().isdigit():
+        return (f"{linha[0].strip()}{linha[1].strip()}", *linha[2:])
+    return linha
+
+
 def ler_tabelas(nome: str, conteudo: bytes) -> list[Tabela]:
     assinatura = hashlib.sha256(conteudo).hexdigest()
     formato = Path(nome).suffix.casefold()
@@ -302,7 +314,8 @@ def ler_tabelas(nome: str, conteudo: bytes) -> list[Tabela]:
     for sep in ("\t", ";", ","):
         try:
             linhas = tuple(
-                tuple(r) for r in csv.reader(StringIO(texto), delimiter=sep, strict=True)
+                _componente_junta(tuple(r))
+                for r in csv.reader(StringIO(texto), delimiter=sep, strict=True)
             )
         except csv.Error:
             continue
@@ -579,7 +592,7 @@ def _ler_casos(tabelas: Mapping[str, Selecao], unidades: Unidades) -> dict[str, 
             continue
         for numero, linha in tabela.registros():
             with _na_linha(tabela, numero):
-                codigo = _caso(linha["Caso"])
+                codigo = _caso_da_tabela(linha["Caso"], casos, combinacao=tipo == "Combinações")
                 tipo_analise = _chave(linha.get("Análise"))
                 combinado = tipo == "Combinações" or tipo_analise.startswith(
                     ("combinacao", "combination", "linearcombination")
@@ -600,6 +613,11 @@ def _ler_casos(tabelas: Mapping[str, Selecao], unidades: Unidades) -> dict[str, 
                         f"a combinação {codigo} precisa do caso base e do fator na mesma linha"
                     )
                 componentes = anterior.get("componentes", {})
+                if not caso_base and not componentes and tipo == "Combinações":
+                    componentes = _fatores_da_definicao(linha.get("Definição"), casos)
+                if "/" in codigo and not nome and codigo.split("/")[0] in casos:
+                    familia = casos[codigo.split("/")[0]]
+                    nome = f"{familia['nome']}/{codigo.split('/')[1]}"
                 if caso_base:
                     chave = _caso(caso_base)
                     if chave not in casos or casos[chave]["tipo"] != "Casos":
@@ -632,6 +650,13 @@ def _ler_casos(tabelas: Mapping[str, Selecao], unidades: Unidades) -> dict[str, 
                     "componentes": componentes,
                 }
     _marcar_combinacoes_automaticas(casos)
+    for codigo, caso in casos.items():
+        familia = casos.get(codigo.split("/")[0]) if "/" in codigo else None
+        if familia and familia.get("automatica"):
+            caso["automatica"] = True
+            caso["estado"] = caso["estado"] or familia["estado"]
+            caso["analise"] = caso["analise"] or familia["analise"]
+            caso["analise_robot"] = caso["analise_robot"] or familia.get("analise_robot", "")
     if not any(c["tipo"] == "Casos" for c in casos.values()):
         raise ImportacaoRobotInvalida("A remessa precisa de pelo menos um caso simples.")
     return casos
@@ -668,6 +693,85 @@ def _marcar_combinacoes_automaticas(casos: dict[str, dict[str, Any]]) -> None:
             caso["estado"] = caso["estado"] or _estado(rotulo)
         elif rotulo[-1:] in ("+", "-") and rotulo[:-1] in familias:
             caso["tipo"] = ENVOLTORIA
+
+
+def _caso_da_tabela(
+    valor: object, casos: Mapping[str, Mapping[str, Any]], *, combinacao: bool
+) -> str:
+    """O ID de uma linha da tabela de casos ou de combinações; na tabela "Combinações de
+    tabela" o Robot escreve a componente pelo nome da combinação: "ELU/ 1" → "6/1"."""
+    try:
+        return _caso(valor)
+    except ValueError:
+        if not combinacao:
+            raise
+        texto = _texto(valor).replace("\\t", "").replace("\t", " ")
+        pelo_nome = _codigo_pelo_nome(texto, casos)
+        if pelo_nome is None:
+            raise
+        return pelo_nome
+
+
+_TERMO_DA_DEFINICAO = re.compile(r"^\s*(\d+)\s*\*\s*([-+]?\d+(?:[.,]\d+)?)\s*$")
+
+
+def _fatores_da_definicao(
+    valor: object, casos: Mapping[str, Mapping[str, Any]]
+) -> dict[str, float]:
+    """ "1*1.25 + 2*1.25 + 21*1.40" → {"1": 1.25, "2": 1.25, "21": 1.4}, só com casos simples.
+    Qualquer termo fora desse formato (outra combinação, sinal, função) deixa a definição sem
+    fatores: a combinação então precisa vir com os esforços próprios."""
+    texto = _texto(valor)
+    if not texto:
+        return {}
+    fatores: dict[str, float] = {}
+    for termo in texto.split("+"):
+        achado = _TERMO_DA_DEFINICAO.match(termo)
+        if not achado:
+            return {}
+        caso, fator = str(int(achado[1])), float(achado[2].replace(",", "."))
+        if casos.get(caso, {}).get("tipo") != "Casos" or caso in fatores:
+            return {}
+        fatores[caso] = fator
+    return fatores
+
+
+def _por_superposicao(
+    casos: Mapping[str, dict[str, Any]],
+    esforcos: dict[str, dict[str, tuple[em.PontoDeEsforco, ...]]],
+) -> list[str]:
+    """Os esforços de cada combinação que veio só com a definição, somando os casos simples
+    multiplicados pelos fatores. Vale só em análise linear de primeira ordem, quando todos os
+    casos simples da definição têm esforços nos mesmos pontos de cada barra."""
+    montadas = []
+    for codigo, caso in casos.items():
+        fatores = caso.get("componentes") or {}
+        if caso["tipo"] != "Combinações" or codigo in esforcos or not fatores:
+            continue
+        if any(casos[c]["analise"] != LINEAR or c not in esforcos for c in fatores):
+            continue
+        if caso["analise"] not in ("", LINEAR):
+            continue
+        barras = set.intersection(*(set(esforcos[c]) for c in fatores))
+        membros = {}
+        for barra in barras:
+            por_caso = {c: {(p.elemento, p.fim): p for p in esforcos[c][barra]} for c in fatores}
+            chaves = set.intersection(*(set(v) for v in por_caso.values()))
+            pontos = []
+            for chave in sorted(chaves, key=lambda k: (float(k[0]), k[1] == "direita")):
+                soma = [
+                    math.fsum(f * getattr(por_caso[c][chave], campo) for c, f in fatores.items())
+                    for campo in ("n", "v1", "v2", "m1", "m2", "t")
+                ]
+                pontos.append(em.PontoDeEsforco(chave[0], chave[1], *soma))
+            if pontos:
+                membros[barra] = tuple(pontos)
+        if membros:
+            esforcos[codigo] = membros
+            caso["analise"] = caso["analise"] or LINEAR
+            caso["por_superposicao"] = True
+            montadas.append(codigo)
+    return montadas
 
 
 def _codigo_pelo_nome(texto: str, casos: Mapping[str, Mapping[str, Any]]) -> str | None:
@@ -988,6 +1092,7 @@ def importar(
     barras, corpos, configuracoes = _ler_barras(tabelas["Barras"], unidades, nos)
     casos = _ler_casos(tabelas, unidades)
     esforcos = _ler_esforcos(tabelas["Esforços"], unidades, corpos, barras, casos)
+    superpostas = _por_superposicao(casos, esforcos)
     reacoes = _ler_reacoes(tabelas["Reações"], unidades, nos, casos)
     envoltorias = [f"{k} · {c['nome']}" for k, c in casos.items() if c["tipo"] == ENVOLTORIA]
     casos = {k: c for k, c in casos.items() if c["tipo"] != ENVOLTORIA}
@@ -1050,6 +1155,7 @@ def importar(
             "barras": barras,
             "casos": casos,
             "envoltorias_ignoradas": envoltorias,
+            "combinacoes_por_superposicao": superpostas,
             "reacoes": am.para_dicionario(reacoes),
             "geometria": ld.para_dicionario(
                 ld.GeometriaDoModelo(
@@ -1102,6 +1208,30 @@ def tabela_dos_casos(modelo: Mapping[str, Any]) -> dict[str, Any]:
     return {
         "legenda": legenda,
         "cabecalhos": ["ID", "Legenda", "Nome", "Natureza", "Tipo", "Estado-limite", "Análise"],
+        "linhas": linhas,
+    }
+
+
+def tabela_das_combinacoes(modelo: Mapping[str, Any]) -> dict[str, Any] | None:
+    """Definição de cada combinação do Robot (ELU/1 = 1,25·PP + …) para o memorial."""
+    casos = modelo.get("casos", {})
+    linhas = []
+    for codigo, c in casos.items():
+        fatores = c.get("componentes") or {}
+        if c["tipo"] != "Combinações" or not fatores:
+            continue
+        termos = " + ".join(
+            f"{f:.2f}".replace(".", ",") + f" × {casos[k].get('legenda') or casos[k]['nome']}"
+            for k, f in fatores.items()
+        )
+        origem = "Soma dos casos simples" if c.get("por_superposicao") else "Esforços do Robot"
+        linhas.append([c["nome"] or codigo, c.get("estado") or "—", termos, origem])
+    if not linhas:
+        return None
+    return {
+        "legenda": "Combinações do Autodesk Robot e seus fatores. Em análise linear, os esforços "
+        "de cada combinação são a soma dos casos simples multiplicados pelos fatores.",
+        "cabecalhos": ["Combinação", "Estado-limite", "Definição", "Esforços"],
         "linhas": linhas,
     }
 

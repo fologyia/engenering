@@ -88,6 +88,9 @@ def _selecionar_tabelas(
                 }
                 & robot.colunas_sugeridas(tipo, tabelas[i].linhas[-notas[i][1] - 1]).keys()
             ]
+        # O relatório completo traz a tabela de combinações manuais vazia; a colada tem dados.
+        com_dados = [i for i in candidatas if len(tabelas[i].linhas) > -notas[i][1]]
+        candidatas = com_dados or candidatas
         correspondentes = (
             {
                 i: next(
@@ -199,6 +202,12 @@ def _prever(modelo: Mapping[str, Any]) -> None:
         ),
         hide_index=True,
     )
+    superpostas = modelo.get("combinacoes_por_superposicao") or []
+    if superpostas:
+        st.caption(
+            f"{len(superpostas)} combinação(ões) do Robot montada(s) pela definição: soma dos "
+            "casos simples multiplicados pelos fatores (análise linear)."
+        )
     ignoradas = modelo.get("envoltorias_ignoradas") or []
     if ignoradas:
         st.caption(

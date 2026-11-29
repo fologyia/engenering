@@ -520,6 +520,8 @@ perfis da base Gerdau do Robot (`W 200x22.5`, `L 64x64x6.1`, com altura ou aba e
 e os aços (`ASTM A572 Gr.50`) são reconhecidos; o que não bater com um único perfil fica para
 confirmar. O memorial recebe o quadro dos casos e combinações da revisão.
 
+Se as Forças da aba Valores vierem só com os casos simples (o Robot mostra as combinações por norma como envoltórias `ELU+`/`ELU-`), cole também a tabela **Cargas → Combinações de tabela** (`ELU/1 = 1*1.25 + 2*1.25 + …`): em análise linear o programa monta cada combinação somando os casos simples com os fatores, nos mesmos pontos de cada barra, e o memorial traz a definição de cada uma. Nas Forças, use **pontos de divisão n = 5** (Seleção de valor da barra → Pontos) para pegar o momento no meio do vão.
+
 As barras são verificadas com as **combinações já calculadas no Robot**: em **Casos e
 combinações**, basta conferir o estado-limite e o tipo de análise. Combinar os casos simples no
 Toolkit, pelo **Plano de cargas**, fica numa opção avançada. Confirme os perfis, os eixos fortes,

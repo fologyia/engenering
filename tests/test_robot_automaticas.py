@@ -121,7 +121,7 @@ def test_memorial_recebe_o_quadro_dos_casos():
     assert "ELU+" in tabela["legenda"]
     projeto = {robot.CAMPO: modelo, robot.CAMPO_ORIGEM: robot.ROBOT, "id": 1}
     registro = ri.registrar({"resultados": {}}, ri.fonte(projeto))
-    assert registro["resultados"]["tabelas_memorial"][0] == tabela
+    assert registro["resultados"]["tabelas_memorial"][0] == tabela  # e as definições, se houver
     detalhe = ri.registrar({"resultados": {}}, ri.fonte(projeto, barra="1"))
     assert "tabelas_memorial" not in detalhe["resultados"]
 
@@ -142,3 +142,38 @@ def test_perfis_e_acos_com_o_nome_da_base_do_robot():
     modelo = robot.importar(selecoes, robot.Unidades(), "Pórtico", "A")
     cfg = robot.dados_do_modelo(modelo).membros["1"]
     assert (cfg.perfil, cfg.eixo_forte) == ("W 200 x 22,5", "Momento 1")
+
+
+def test_combinacao_pela_definicao_soma_os_casos_simples():
+    """Tabela "Combinações de tabela" do Robot (ELU/ e o número separados por tabulação) e os
+    esforços só dos casos simples: cada componente sai pela soma com os fatores."""
+    selecoes = _selecoes(_esforcos())
+    definicao = (
+        "Combinações/Comp.\tDefinição\n"
+        "ELU/\t1\t1*1.25 + 2*1.50\n"
+        "ELU/\t3\t1*1.00 + 2*1.50\n"
+        "ELS/\t2\t1*1.00 + 2*0.40\n"
+    )
+    (tabela,) = robot.ler_tabelas("Combinações.txt", definicao.encode("utf-8"))
+    assert tabela.linhas[1] == ("ELU/1", "1*1.25 + 2*1.50")
+    selecoes["Combinações"] = robot.Selecao(
+        tabela, 1, robot.colunas_sugeridas("Combinações", tabela.linhas[0])
+    )
+    modelo = robot.importar(selecoes, robot.Unidades(), "Pórtico", "A")
+    casos = modelo["casos"]
+    assert casos["3/3"]["componentes"] == {"1": 1.0, "2": 1.5}
+    assert casos["3/3"]["nome"] == "ELU/3" and casos["3/3"]["estado"] == comb.ELU_NORMAL
+    assert casos["6/2"]["componentes"] == {"1": 1.0, "2": 0.4}
+    assert set(modelo["combinacoes_por_superposicao"]) == {"3/3", "6/2"}
+    assert "3/1" not in modelo["combinacoes_por_superposicao"]  # veio com esforços próprios
+    dados = robot.dados_do_modelo(modelo)
+    ponto = dados.casos["3/3"].membros["1"][0]
+    assert ponto.n == pytest.approx(1.0 * -10.0 + 1.5 * -20.0)
+    assert ponto.m1 == pytest.approx(2.5 * -1.5)
+    preparo = robot.preparar_combinacoes(modelo, dados, pc.PlanoDeCargas(()), [comb.ELU_NORMAL])
+    nomes = {nome for vetores in preparo.resultados.values() for nome, _, _ in vetores}
+    assert any("ELU/3" in n for n in nomes)
+    quadro = robot.tabela_das_combinacoes(modelo)
+    assert ["ELU/3", comb.ELU_NORMAL, "1,00 × PP + 1,50 × SC", "Soma dos casos simples"] in (
+        quadro["linhas"]
+    )
