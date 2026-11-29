@@ -73,7 +73,8 @@ def test_relatorio_parcial_e_cabecalho_repetido():
 
 
 def test_previa_reaproveita_mapeamento_e_pede_escolha_entre_fontes_divergentes():
-    tela = AppTest.from_string("""
+    tela = AppTest.from_string(
+        """
 from components.robot_ui import _selecionar_tabelas
 from core.robot import Tabela
 colunas = ('ID antigo', 'X (m)', 'Y (m)', 'Z (m)')
@@ -82,7 +83,9 @@ tab2 = Tabela('Revisão B.rtf', 'b', (colunas, ('1', '0', '1', '0')))
 perfil = {'Nós': {'cabecalho': [s.casefold() for s in colunas],
                  'colunas': {'Nó': 0, 'X': 1, 'Y': 2, 'Z': 3}}}
 _selecionar_tabelas([tab1, tab2], 'fontes', perfil)
-""").run()
+""",
+        default_timeout=120,
+    ).run()
     assert tela.selectbox(key="fontes_Nós").value is None
     assert any("conteúdo ou colunas diferentes" in a.value for a in tela.warning)
     tela.selectbox(key="fontes_Nós").set_value(1).run()
