@@ -245,7 +245,7 @@ def placa(chave: str, aplicar_casos: Callable[[str, list[dict[str, Any]]], None]
     with st.expander("Trazer do modelo"):
         opcoes = [b for b, cfg in dados.membros.items() if cfg.tipo == "Pilar"]
         if not opcoes:
-            st.info("Classifique as barras de pilar em Esforços do modelo.")
+            st.info("Classifique as barras de pilar em Enviar do Robot.")
             return
         barra = _barra(modelo, chave, opcoes)
         if barra is None:

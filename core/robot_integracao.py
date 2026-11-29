@@ -339,6 +339,11 @@ def fonte(
             for l in linhas
         ],
         "dependencias": [catalogo[k] for k in chaves if k in catalogo],
+        # O quadro dos casos vai com a verificação do modelo inteiro (barras, fundações), não
+        # com cada ligação, para não repetir a lista em todo registro.
+        "tabela_casos": robot.tabela_dos_casos(modelo)
+        if finalidade in ("calculo", "apoios") and not barra and not linhas
+        else None,
     }
 
 
@@ -365,12 +370,19 @@ def registrar(registro: Mapping[str, Any], origem: Mapping[str, Any] | None) -> 
             ],
         }
         resultados["tabelas_memorial"] = [*resultados.get("tabelas_memorial", []), tabela]
+    if origem.get("tabela_casos"):
+        resultados["tabelas_memorial"] = [
+            origem["tabela_casos"],
+            *resultados.get("tabelas_memorial", []),
+        ]
     return {
         **registro,
         "entradas": entradas,
         "resultados": resultados,
         "dependencias": [*registro.get("dependencias", []), *origem["dependencias"]],
-        "fonte_robot": {k: v for k, v in origem.items() if k not in {"dependencias", "esforcos"}},
+        "fonte_robot": {
+            k: v for k, v in origem.items() if k not in {"dependencias", "esforcos", "tabela_casos"}
+        },
     }
 
 

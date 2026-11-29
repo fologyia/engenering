@@ -511,6 +511,15 @@ exporte as reações nos eixos globais, com Z para cima. Confira as colunas, as 
 (ela mostra qual arquivo forneceu cada tabela) e salve a remessa com a revisão do modelo. O
 projeto reaproveita o mapeamento compatível na próxima revisão.
 
+O relatório completo (Arquivo → Composição de impressão → Salvar em RTF ou HTML) pode ir inteiro:
+o programa escolhe as tabelas que usa e ignora as demais. As **combinações automáticas por norma**
+(ELU, ELS) são reconhecidas pelo nome (`ELU/4` é a componente 4 da combinação ELU) e as
+envoltórias `ELU+`, `ELU-`, `ELS+` e `ELS-` ficam fora: a verificação usa cada combinação. Inclua
+as **Forças da aba Valores**; a aba Envoltória/Extremos (valores com `>>` e `<<`) é recusada. Os
+perfis da base Gerdau do Robot (`W 200x22.5`, `L 64x64x6.1`, com altura ou aba e massa em kg/m)
+e os aços (`ASTM A572 Gr.50`) são reconhecidos; o que não bater com um único perfil fica para
+confirmar. O memorial recebe o quadro dos casos e combinações da revisão.
+
 As barras são verificadas com as **combinações já calculadas no Robot**: em **Casos e
 combinações**, basta conferir o estado-limite e o tipo de análise. Combinar os casos simples no
 Toolkit, pelo **Plano de cargas**, fica numa opção avançada. Confirme os perfis, os eixos fortes,

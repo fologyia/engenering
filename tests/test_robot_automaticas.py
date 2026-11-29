@@ -1,0 +1,144 @@
+"""Combinações automáticas do Robot (ELU/1, ELU/2… e as envoltórias ELU+, ELU-) e a aba
+Envoltória/Extremos, no formato do relatório completo que o Robot salva em RTF."""
+
+from __future__ import annotations
+
+import pytest
+
+from core import load_combinations as comb
+from core import plano_de_cargas as pc
+from core import reacoes_nas_bases as rb
+from core import robot
+from core import robot_integracao as ri
+
+NOS = """Nó;X (m);Y (m);Z (m);Norma de apoio;Apoio
+1;0,0;0,0;0,0;xxxxxx;Engastado
+2;0,0;0,0;3,00;;
+3;4,00;0,0;3,00;;
+4;4,00;0,0;0,0;xxxxxx;Engastado
+"""
+BARRAS = """Barra;Nó 1;Nó 2;Seção;Material;Comprimento (m);Gama (Deg);Tipo
+1;1;2;IPE 200;ASTM A36;3,00;0,0;Barra simples
+2;2;3;IPE 200;ASTM A36;4,00;0,0;Barra simples
+3;4;3;IPE 200;ASTM A36;3,00;0,0;Barra simples
+"""
+# Como no relatório do Robot: as combinações automáticas vêm na tabela de casos, sem natureza.
+CASOS = """Caso;Legenda;Nome do caso;Natureza;Tipo de análise
+1;PP;Peso Próprio;Estruturas metálicas;Estático - Linear
+2;SC;Sobrecarga;Sobrecarga A;Estático - Linear
+3;;ELU;;Estático - Linear
+4;;ELU+;;Estático - Linear
+5;;ELU-;;Estático - Linear
+6;;ELS;;Estático - Linear
+"""
+COMBINACOES = "Combinações;Nome;Tipo de análise;Tipo de combinação;Natureza do caso;Definição\n"
+
+
+def _esforcos(marcar: bool = False) -> str:
+    linhas = ["Barra/Nó/Caso;FX (kN);FY (kN);FZ (kN);MX (kNm);MY (kNm);MZ (kNm)"]
+    valores = {"1": 10.0, "2": 20.0, "ELU/1": 42.5, "ELU/2": 30.0, "ELU+": 42.5, "ELS/1": 30.0}
+    for barra, nos in (("1", (1, 2)), ("2", (2, 3)), ("3", (4, 3))):
+        for no in nos:
+            for caso, v in valores.items():
+                fx = f"{v:.2f}".replace(".", ",") + (">>" if marcar and caso == "ELU/1" else "")
+                linhas.append(f"{barra}/ {no}/ {caso};{fx};0,0;1,00;0,0;-1,50;0,0")
+    return "\n".join(linhas) + "\n"
+
+
+def _reacoes() -> str:
+    linhas = ["Nó/Caso;FX (kN);FY (kN);FZ (kN);MX (kNm);MY (kNm);MZ (kNm)"]
+    for no in (1, 4):
+        for caso, fz in (("1", 9.0), ("2", 18.0), ("ELU+", 40.0), ("ELU-", -5.0)):
+            linhas.append(f"{no}/ {caso};0,0;0,0;{fz:.2f};0,0;0,0;0,0".replace(".", ","))
+    linhas += ["", "Caso 1;Peso Próprio", "Soma de val.;0,0;0,0;18,00;0,0;0,0;0,0"]
+    return "\n".join(linhas) + "\n"
+
+
+def _selecoes(esforcos: str) -> dict[str, robot.Selecao]:
+    textos = {
+        "Nós": NOS,
+        "Barras": BARRAS,
+        "Casos": CASOS,
+        "Combinações": COMBINACOES,
+        "Esforços": esforcos,
+        "Reações": _reacoes(),
+    }
+    saida = {}
+    for tipo, texto in textos.items():
+        (tabela,) = robot.ler_tabelas(f"{tipo}.txt", texto.encode("utf-8"))
+        saida[tipo] = robot.Selecao(tabela, 1, robot.colunas_sugeridas(tipo, tabela.linhas[0]))
+    return saida
+
+
+def test_combinacoes_automaticas_pelo_nome_e_envoltorias_ignoradas():
+    modelo = robot.importar(_selecoes(_esforcos()), robot.Unidades(), "Pórtico", "A")
+    casos = modelo["casos"]
+    assert casos["1"]["tipo"] == casos["2"]["tipo"] == "Casos"
+    assert casos["1"]["legenda"] == "PP"
+    assert casos["3"]["tipo"] == "Combinações" and casos["3"]["automatica"]
+    assert casos["3"]["estado"] == comb.ELU_NORMAL
+    assert casos["6"]["tipo"] == "Combinações" and casos["6"]["estado"] == ""
+    assert {"3/1", "3/2", "6/1"} <= casos.keys()
+    assert casos["3/2"]["nome"] == "ELU/2" and casos["3/2"]["estado"] == comb.ELU_NORMAL
+    # ELU+ e ELU- são envoltórias: fora dos casos, dos esforços e das reações.
+    assert "4" not in casos and "5" not in casos
+    assert modelo["envoltorias_ignoradas"] == ["4 · ELU+", "5 · ELU-"]
+    dados = robot.dados_do_modelo(modelo)
+    assert "4" not in dados.casos and dados.casos["3/1"].membros["1"][0].n == -42.5
+    reacoes = rb.montar_do_robot(modelo)
+    assert set(reacoes.casos) == {"1", "2"}  # só os casos simples vão ao civil
+
+
+def test_verificacao_usa_as_componentes_da_combinacao_automatica():
+    modelo = robot.importar(_selecoes(_esforcos()), robot.Unidades(), "Pórtico", "A")
+    dados = robot.dados_do_modelo(modelo)
+    preparo = robot.preparar_combinacoes(modelo, dados, pc.PlanoDeCargas(()), [comb.ELU_NORMAL])
+    nomes = {nome for vetores in preparo.resultados.values() for nome, _, _ in vetores}
+    assert nomes and all("ELU/" in n for n in nomes)
+
+
+def test_estado_da_familia_vale_para_as_componentes():
+    modelo = robot.importar(_selecoes(_esforcos()), robot.Unidades(), "Pórtico", "A")
+    novo = robot.atualizar_casos(modelo, {"6": {"estado": comb.ELS_RARA}}, robot.ROBOT)
+    assert novo["casos"]["6"]["estado"] == novo["casos"]["6/1"]["estado"] == comb.ELS_RARA
+    assert novo["casos"]["3/1"]["estado"] == comb.ELU_NORMAL
+
+
+def test_aba_envoltoria_e_recusada_com_explicacao():
+    selecoes = _selecoes(_esforcos(marcar=True))
+    assert robot.de_extremos(selecoes["Esforços"].tabela)
+    assert not robot.de_extremos(selecoes["Reações"].tabela)
+    with pytest.raises(robot.ImportacaoRobotInvalida, match="aba Valores"):
+        robot.importar(selecoes, robot.Unidades(), "Pórtico", "A")
+
+
+def test_memorial_recebe_o_quadro_dos_casos():
+    modelo = robot.importar(_selecoes(_esforcos()), robot.Unidades(), "Pórtico", "A")
+    tabela = robot.tabela_dos_casos(modelo)
+    ids = [linha[0] for linha in tabela["linhas"]]
+    assert ids == ["1", "2", "3", "6"]  # as componentes ficam resumidas na família
+    assert tabela["linhas"][2][4] == "Combinação automática (2 componentes)"
+    assert "ELU+" in tabela["legenda"]
+    projeto = {robot.CAMPO: modelo, robot.CAMPO_ORIGEM: robot.ROBOT, "id": 1}
+    registro = ri.registrar({"resultados": {}}, ri.fonte(projeto))
+    assert registro["resultados"]["tabelas_memorial"][0] == tabela
+    detalhe = ri.registrar({"resultados": {}}, ri.fonte(projeto, barra="1"))
+    assert "tabelas_memorial" not in detalhe["resultados"]
+
+
+def test_perfis_e_acos_com_o_nome_da_base_do_robot():
+    assert robot.perfil_do_robot("W 200x22.5") == "W 200 x 22,5"
+    assert robot.perfil_do_robot("W 150x13") == "W 150 x 13,0"
+    assert robot.perfil_do_robot("L 64x64x6.1") == 'L 2 1/2" × 1/4"'  # aba e massa (kg/m)
+    assert robot.perfil_do_robot("IPE 200") == ""  # fora do padrão: fica para confirmar
+    assert robot.perfil_do_robot("W 200x99") == ""
+    assert robot.aco_do_robot("ASTM A572 Gr.50") == "ASTM A572 Gr 50"
+    texto = BARRAS.replace("IPE 200", "W 200x22.5")
+    (tabela,) = robot.ler_tabelas("Barras.txt", texto.encode("utf-8"))
+    selecoes = _selecoes(_esforcos())
+    selecoes["Barras"] = robot.Selecao(
+        tabela, 1, robot.colunas_sugeridas("Barras", tabela.linhas[0])
+    )
+    modelo = robot.importar(selecoes, robot.Unidades(), "Pórtico", "A")
+    cfg = robot.dados_do_modelo(modelo).membros["1"]
+    assert (cfg.perfil, cfg.eixo_forte) == ("W 200 x 22,5", "Momento 1")

@@ -26,6 +26,7 @@ from core import lista_de_material as lm
 from core import load_combinations as comb
 from core import plano_de_cargas as pc
 from core import robot_documentos as rd
+from core import section_catalog as sc
 
 CAMPO = "modelo_robot"
 CAMPO_ORIGEM = "origem_do_modelo"
@@ -96,7 +97,7 @@ ESQUEMAS = {
         _coluna("Gama", "Gamma|Rotação|Angle", opcional=True),
         _coluna("Eixo forte", "Strong axis|Major axis", opcional=True),
     ),
-    "Casos": (CASO, NOME, ANALISE, NATUREZA),
+    "Casos": (CASO, NOME, ANALISE, NATUREZA, _coluna("Legenda", "Legend", opcional=True)),
     "Combinações": (
         CASO,
         replace(NOME, obrigatoria=False),
@@ -350,6 +351,61 @@ def _eixo_forte(valor: object) -> str:
     return ""
 
 
+_PERFIL_ROBOT = re.compile(r"^\s*(W|HP|I|U|C)\s*(\d+)\s*[xX×]\s*(\d+(?:[.,]\d+)?)\s*$")
+_CANTONEIRA_ROBOT = re.compile(
+    r"^\s*L\s*(\d+(?:[.,]\d+)?)\s*[xX×]\s*(\d+(?:[.,]\d+)?)\s*[xX×]\s*(\d+(?:[.,]\d+)?)\s*$"
+)
+_PERFIL_CATALOGO = re.compile(r"^(W|HP|I|U|C)\s*(\d+)\s*x\s*(\d+(?:,\d+)?)")
+# Famílias de seção cujo eixo de maior inércia é o y local do Robot (Momento 1 = MY).
+_EIXO_Y_FORTE = ("W", "HP", "I")
+
+
+def perfil_do_robot(secao: str) -> str:
+    """O perfil do catálogo pelo nome da base do Robot: "W 200x22.5" → "W 200 x 22,5".
+    Só aceita quando altura e massa batem com um único perfil; senão fica para confirmar."""
+    cantoneira = _CANTONEIRA_ROBOT.match(secao)
+    if cantoneira:
+        # Base Gerdau do Robot: L aba x aba x massa (kg/m), como o W é altura x massa.
+        from core import cantoneiras as ct
+
+        aba, outra, massa_l = (float(v.replace(",", ".")) for v in cantoneira.groups())
+        iguais = [
+            c.nome
+            for c in ct.CATALOGO_CANTONEIRAS.values()
+            if aba == outra
+            and abs(c.b_mm - aba) <= 1.0
+            and abs(c.massa_tabelada_kg_m - massa_l) < 0.05
+        ]
+        return iguais[0] if len(iguais) == 1 else ""
+    achado = _PERFIL_ROBOT.match(secao)
+    if not achado:
+        return ""
+    familia, altura, massa = achado[1], achado[2], float(achado[3].replace(",", "."))
+    candidatos = []
+    for nome in sc.listar_perfis():
+        outro = _PERFIL_CATALOGO.match(nome)
+        if (
+            outro
+            and outro[1] == familia
+            and outro[2] == altura
+            and abs(float(outro[3].replace(",", ".")) - massa) < 0.05
+        ):
+            candidatos.append(nome)
+    return candidatos[0] if len(candidatos) == 1 else ""
+
+
+def aco_do_robot(material: str) -> str:
+    """ "ASTM A572 Gr.50" do Robot → "ASTM A572 Gr 50" do programa (só pontuação diferente)."""
+    from core.contraventamento_barras import ACOS
+
+    return next((aco for aco in ACOS if _chave(aco) == _chave(material)), material)
+
+
+def _eixo_do_perfil(perfil: str) -> str:
+    """Nas seções I e H do Robot, o y local é o eixo de maior inércia (Momento 1 = MY)."""
+    return em.EIXO_M1 if perfil.split(" ", 1)[0] in _EIXO_Y_FORTE else ""
+
+
 def _analise(valor: object) -> str:
     chave = _chave(valor)
     if chave in {
@@ -376,6 +432,8 @@ def _estado(valor: object) -> str:
         "slsrare": comb.ELS_RARA,
         "slsfrequent": comb.ELS_FREQUENTE,
         "slsquasipermanent": comb.ELS_QUASE_PERMANENTE,
+        "elu": comb.ELU_NORMAL,
+        "uls": comb.ELU_NORMAL,
     }
     chave = _chave(valor)
     return next((e for e in comb.TODOS_OS_ESTADOS if _chave(e) == chave), alias.get(chave, ""))
@@ -480,8 +538,10 @@ def _ler_barras(
             if not math.isfinite(comprimento) or comprimento <= 0:
                 raise ValueError(f"barra {barra} com comprimento inválido")
             gama = _numero(linha["Gama"], unidades) if _texto(linha.get("Gama")) else None
-            perfil_catalogo = lm.perfil_conhecido(secao)
-            perfil = perfil_catalogo.nome if perfil_catalogo else ""
+            perfil = perfil_do_robot(secao)
+            if not perfil:
+                perfil_catalogo = lm.perfil_conhecido(secao)
+                perfil = perfil_catalogo.nome if perfil_catalogo else ""
             barras[barra] = {
                 "nos": [inicio, fim],
                 "secao": secao,
@@ -503,8 +563,8 @@ def _ler_barras(
             configuracoes[barra] = em.ConfiguracaoDoMembro(
                 perfil=perfil,
                 tipo=tipo if tipo in em.TIPOS_DE_BARRA else "—",
-                aco=material,
-                eixo_forte=_eixo_forte(linha.get("Eixo forte")),
+                aco=aco_do_robot(material),
+                eixo_forte=_eixo_forte(linha.get("Eixo forte")) or _eixo_do_perfil(perfil),
             )
     if not barras:
         raise ImportacaoRobotInvalida(f"{tabela.tabela.nome}: tabela sem barras.")
@@ -566,21 +626,85 @@ def _ler_casos(tabelas: Mapping[str, Selecao], unidades: Unidades) -> dict[str, 
                     "analise_robot": _texto(linha.get("Análise"))
                     or anterior.get("analise_robot", ""),
                     "natureza": _texto(linha.get("Natureza")) or anterior.get("natureza", ""),
+                    "legenda": _texto(linha.get("Legenda")) or anterior.get("legenda", ""),
                     "codigo_plano": "",
                     "definicao": _texto(linha.get("Definição")) or anterior.get("definicao", ""),
                     "componentes": componentes,
                 }
+    _marcar_combinacoes_automaticas(casos)
     if not any(c["tipo"] == "Casos" for c in casos.values()):
         raise ImportacaoRobotInvalida("A remessa precisa de pelo menos um caso simples.")
     return casos
+
+
+ENVOLTORIA = "Envoltória"
+# Nomes que o Robot dá às combinações automáticas por norma (Cargas → Combinações automáticas).
+NOMES_AUTOMATICOS = {"elu", "els", "uls", "sls", "acc", "elsr", "elsf", "elsqp", "sis", "seis"}
+
+
+def _rotulo(valor: object) -> str:
+    """Nome ou legenda para comparar, sem acento e sem espaço, mas guardando + e -."""
+    texto = unicodedata.normalize("NFKD", _texto(valor).replace("−", "-").casefold())
+    return "".join(c for c in texto if c.isascii() and (c.isalnum() or c in "+-"))
+
+
+def _marcar_combinacoes_automaticas(casos: dict[str, dict[str, Any]]) -> None:
+    """As combinações automáticas do Robot vêm na tabela de casos como se fossem casos: "ELU",
+    "ELS" e as envoltórias "ELU+", "ELU-". Sem natureza de carga, são combinações (as
+    componentes vêm nos resultados como ELU/1, ELU/2…) e as de sinal são envoltórias."""
+    sem_natureza = {
+        codigo: _rotulo(c["nome"])
+        for codigo, c in casos.items()
+        if c["tipo"] == "Casos" and not _chave(c.get("natureza")) and "/" not in codigo
+    }
+    rotulos = set(sem_natureza.values())
+    familias = {r for r in rotulos if r in NOMES_AUTOMATICOS}
+    familias |= {r[:-1] for r in rotulos if r[-1:] in ("+", "-") and r[:-1] in rotulos}
+    for codigo, rotulo in sem_natureza.items():
+        caso = casos[codigo]
+        if rotulo in familias:
+            caso["tipo"] = "Combinações"
+            caso["automatica"] = True
+            caso["estado"] = caso["estado"] or _estado(rotulo)
+        elif rotulo[-1:] in ("+", "-") and rotulo[:-1] in familias:
+            caso["tipo"] = ENVOLTORIA
+
+
+def _codigo_pelo_nome(texto: str, casos: Mapping[str, Mapping[str, Any]]) -> str | None:
+    """ "ELU/4" → "6/4" e "ELU+" → "7": o Robot escreve as combinações automáticas pelo nome."""
+    base, _, sub = texto.rpartition("/") if "/" in texto else (texto, "", "")
+    alvo = _rotulo(base)
+    if not alvo:
+        return None
+    achados = [
+        codigo
+        for codigo, c in casos.items()
+        if "/" not in codigo and alvo in {_rotulo(c.get("nome")), _rotulo(c.get("legenda"))}
+    ]
+    if len(achados) != 1:
+        return None
+    if not sub.strip():
+        return achados[0]
+    if not sub.strip().isdigit() or int(sub) <= 0:
+        return None
+    return f"{achados[0]}/{int(sub)}"
 
 
 def _caso_do_resultado(
     valor: object,
     componente: object,
     casos: dict[str, dict[str, Any]],
-) -> str:
-    codigo = _caso(valor)
+) -> str | None:
+    """O caso de uma linha de resultado; ``None`` quando é uma envoltória (ELU+, ELU-)."""
+    try:
+        codigo = _caso(valor)
+    except ValueError:
+        pelo_nome = _codigo_pelo_nome(_texto(valor), casos)
+        if pelo_nome is None:
+            raise
+        codigo = pelo_nome
+    if casos.get(codigo.split("/")[0], {}).get("tipo") == ENVOLTORIA:
+        return None
     if _texto(componente) not in ("", "-", "0", "0.0"):
         subcaso = str(_inteiro(componente))
         chave = f"{codigo.split('/')[0]}/{subcaso}"
@@ -589,9 +713,16 @@ def _caso_do_resultado(
         codigo = chave
     if codigo not in casos:
         pai = casos.get(codigo.split("/")[0])
+        if pai and pai["tipo"] == "Casos" and not _chave(pai.get("natureza")):
+            # Caso sem natureza com componentes nos resultados: combinação automática.
+            pai.update(
+                tipo="Combinações", automatica=True, estado=pai["estado"] or _estado(pai["nome"])
+            )
         if not pai or pai["tipo"] != "Combinações":
             raise ValueError(f"caso ou combinação {codigo} ausente das tabelas de identificação")
         casos[codigo] = dict(pai)
+        if pai.get("automatica"):
+            casos[codigo]["nome"] = f"{pai['nome']}/{codigo.split('/')[1]}"
     return codigo
 
 
@@ -667,6 +798,24 @@ def _posicao_na_identificacao(
     return "0" if no == barra["nos"][0] else "1"
 
 
+def de_extremos(tabela: Tabela) -> bool:
+    """Tabela da aba Envoltória ou Extremos globais: o Robot marca o máximo com >> e o mínimo
+    com <<. Cada componente vem de um caso diferente, então ela não serve para verificar."""
+    return any(
+        isinstance(c, str) and c.rstrip().endswith((">>", "<<"))
+        for linha in tabela.linhas
+        for c in linha
+    )
+
+
+def _recusar_extremos(tabela: Selecao) -> None:
+    if de_extremos(tabela.tabela):
+        raise ImportacaoRobotInvalida(
+            f"{tabela.tabela.nome} é a aba Envoltória ou Extremos do Robot (valores marcados com "
+            ">> e <<): cada componente vem de um caso diferente. Exporte a aba Valores."
+        )
+
+
 def _ler_esforcos(
     tabela: Selecao,
     unidades: Unidades,
@@ -678,6 +827,7 @@ def _ler_esforcos(
         *_fatores(tabela, COMPONENTES[:3], unidades.forca_esforco, FORCAS),
         *_fatores(tabela, COMPONENTES[3:], unidades.momento_esforco, MOMENTOS),
     )
+    _recusar_extremos(tabela)
     unidade_posicao = _unidade_da_posicao(tabela, unidades.posicao)
     agrupada = tabela.colunas.get(ID_ESFORCO.nome)
     por_posicao = agrupada is not None and any(
@@ -695,6 +845,8 @@ def _ler_esforcos(
             if barra not in corpos:
                 raise ValueError(f"barra {barra} ausente da tabela de barras")
             caso = _caso_do_resultado(id_caso, linha.get("Componente"), casos)
+            if caso is None:
+                continue
             comprimento = corpos[barra].comprimento_m
             posicao = (
                 _posicao(linha["Posição"], unidade_posicao, unidades, comprimento)
@@ -740,6 +892,7 @@ def _ler_reacoes(
         *_fatores(tabela, COMPONENTES[:3], unidades.forca_reacao, FORCAS),
         *_fatores(tabela, COMPONENTES[3:], unidades.momento_reacao, MOMENTOS),
     )
+    _recusar_extremos(tabela)
     reacoes: dict[str, dict[int, am.ReacaoNoNo]] = defaultdict(dict)
     for numero, linha in tabela.registros():
         with _na_linha(tabela, numero):
@@ -772,6 +925,8 @@ def _ler_reacoes(
             if no not in nos:
                 raise ValueError(f"nó de apoio {no} ausente da tabela de nós")
             caso = _caso_do_resultado(id_caso, None, casos)
+            if caso is None:
+                continue
             if no in reacoes[caso]:
                 raise ValueError(f"reação repetida para o nó {no} no caso {caso}")
             fx, fy, fz, mx, my, mz = (
@@ -834,6 +989,8 @@ def importar(
     casos = _ler_casos(tabelas, unidades)
     esforcos = _ler_esforcos(tabelas["Esforços"], unidades, corpos, barras, casos)
     reacoes = _ler_reacoes(tabelas["Reações"], unidades, nos, casos)
+    envoltorias = [f"{k} · {c['nome']}" for k, c in casos.items() if c["tipo"] == ENVOLTORIA]
+    casos = {k: c for k, c in casos.items() if c["tipo"] != ENVOLTORIA}
     mesmo_modelo = anterior.get("nome") == nome
     dados_anteriores = dados_do_modelo(anterior) if mesmo_modelo else em.EsforcosDoModelo()
     if mesmo_modelo:
@@ -892,6 +1049,7 @@ def importar(
             "nos_apoiados": nos_apoiados,
             "barras": barras,
             "casos": casos,
+            "envoltorias_ignoradas": envoltorias,
             "reacoes": am.para_dicionario(reacoes),
             "geometria": ld.para_dicionario(
                 ld.GeometriaDoModelo(
@@ -905,6 +1063,47 @@ def importar(
         },
         dados,
     )
+
+
+def tabela_dos_casos(modelo: Mapping[str, Any]) -> dict[str, Any]:
+    """Casos e combinações do Robot para o memorial; as componentes de uma combinação
+    automática (ELU/1, ELU/2…) ficam resumidas na linha da família."""
+    casos = modelo.get("casos", {})
+    componentes: dict[str, list[str]] = defaultdict(list)
+    for codigo in casos:
+        if "/" in codigo:
+            componentes[codigo.split("/")[0]].append(codigo)
+    linhas = []
+    for codigo, c in casos.items():
+        if "/" in codigo and codigo.split("/")[0] in casos:
+            continue
+        if c["tipo"] == "Casos":
+            tipo = "Caso simples"
+        elif c.get("automatica"):
+            n = len(componentes.get(codigo, ()))
+            tipo = f"Combinação automática ({n} componentes)" if n else "Combinação automática"
+        else:
+            tipo = "Combinação"
+        linhas.append(
+            [
+                codigo,
+                c.get("legenda") or "—",
+                c["nome"],
+                c.get("natureza") or "—",
+                tipo,
+                c.get("estado") or "—",
+                c.get("analise") or c.get("analise_robot") or "—",
+            ]
+        )
+    legenda = f"Casos e combinações do modelo {modelo['nome']}, revisão {modelo['revisao']} (Autodesk Robot)."
+    ignoradas = modelo.get("envoltorias_ignoradas") or []
+    if ignoradas:
+        legenda += f" Envoltórias do Robot não usadas na verificação: {', '.join(ignoradas)}."
+    return {
+        "legenda": legenda,
+        "cabecalhos": ["ID", "Legenda", "Nome", "Natureza", "Tipo", "Estado-limite", "Análise"],
+        "linhas": linhas,
+    }
 
 
 def contexto(modelo: Mapping[str, Any]) -> dict[str, str]:
@@ -932,7 +1131,8 @@ def atualizar_casos(
         raise ImportacaoRobotInvalida("Escolha a origem das combinações.")
     casos = {}
     for codigo, caso in modelo["casos"].items():
-        ajuste = ajustes.get(codigo, {})
+        # A componente de uma combinação automática (ELU/4) segue a linha da família (ELU).
+        ajuste = ajustes.get(codigo) or ajustes.get(codigo.split("/")[0], {})
         analise = ajuste.get("analise", caso["analise"])
         estado = ajuste.get("estado", caso["estado"]) if caso["tipo"] == "Combinações" else ""
         if analise not in ANALISES or estado not in ("", *comb.TODOS_OS_ESTADOS):
@@ -980,9 +1180,23 @@ def _combinacoes_robot(
         if caso["tipo"] == "Combinações" and (codigo not in familias or codigo in dados.casos)
     }
     sem_estado = [codigo for codigo, caso in combinacoes.items() if not caso["estado"]]
+    if not any(e.startswith("ELS") for e in estados):
+        # Uma combinação automática "ELS" não classificada não pode ser ELU: não trava o ELU.
+        sem_estado = [
+            codigo
+            for codigo in sem_estado
+            if not (
+                casos[codigo].get("automatica")
+                and _rotulo(casos[codigo]["nome"]).startswith(("els", "sls"))
+            )
+        ]
     if sem_estado:
+        nomes = dict.fromkeys(
+            casos.get(c.split("/")[0], casos[c])["nome"] if casos[c].get("automatica") else c
+            for c in sem_estado
+        )
         raise ImportacaoRobotInvalida(
-            f"Classifique o estado-limite das combinações {', '.join(sem_estado)}."
+            f"Classifique o estado-limite das combinações {', '.join(nomes)}."
         )
     escolhidas = {codigo: caso for codigo, caso in combinacoes.items() if caso["estado"] in estados}
     ausentes = [e for e in estados if all(c["estado"] != e for c in escolhidas.values())]

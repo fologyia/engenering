@@ -542,7 +542,7 @@ def montar_do_robot(modelo: Mapping[str, Any]) -> ReacoesNasBases:
     for codigo, caso in casos.items():
         if caso["analise"] not in (robot.LINEAR, robot.SEGUNDA_ORDEM):
             faltam.append(
-                f"Caso {codigo}: confirme o tipo de análise estática em Esforços do modelo."
+                f"Caso {codigo}: confirme o tipo de análise estática em Enviar do Robot."
             )
             continue
         apoios_caso = apoios.casos.get(codigo)

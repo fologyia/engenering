@@ -15,6 +15,7 @@ from components.base_tecnica_ui import gravar_campos_do_projeto
 from components.project_tools import botao_registrar_calculo
 from components.verification_table import mostrar_tabela_verificacoes
 from core import apoios_do_modelo as am
+from core import cantoneiras as ct
 from core import esforcos_modelo as em
 from core import load_combinations as comb
 from core import plano_de_cargas as pc
@@ -65,6 +66,9 @@ def _selecionar_tabelas(
         candidatas = [
             i for i, nota in enumerate(notas) if nota[0] == len(robot.campos_obrigatorios(tipo))
         ]
+        if tipo in ("Esforços", "Reações"):
+            # A aba Envoltória/Extremos (>> e <<) não serve; o relatório completo traz as duas.
+            candidatas = [i for i in candidatas if not robot.de_extremos(tabelas[i])]
         if tipo == "Casos":
             candidatas = [
                 i
@@ -195,6 +199,12 @@ def _prever(modelo: Mapping[str, Any]) -> None:
         ),
         hide_index=True,
     )
+    ignoradas = modelo.get("envoltorias_ignoradas") or []
+    if ignoradas:
+        st.caption(
+            f"Envoltórias do Robot ignoradas ({', '.join(ignoradas)}): a verificação usa cada "
+            "combinação, não o máximo e o mínimo."
+        )
     st.write(
         f"{len(modelo['nos'])} nós · {len(modelo['barras'])} barras · {len(modelo['casos'])} casos e "
         f"combinações · {sum(len(p) for c in dados.casos.values() for p in c.membros.values())} pontos "
@@ -439,8 +449,19 @@ def _casos(
                     "Ação no plano": c["codigo_plano"],
                 }
                 for codigo, c in modelo["casos"].items()
+                if "/" not in codigo or codigo.split("/")[0] not in modelo["casos"]
             ]
         )
+        sem_estado = sorted(
+            c["nome"]
+            for k, c in modelo["casos"].items()
+            if c["tipo"] == "Combinações" and not c["estado"] and "/" not in k
+        )
+        if sem_estado:
+            st.warning(
+                f"Defina o estado-limite de {', '.join(sem_estado)} na tabela abaixo. As "
+                "componentes de uma combinação automática (ELU/1, ELU/2…) seguem a linha dela."
+            )
         if not avancado:
             tabela = tabela.drop(columns=["Ação no plano"])
         editada = st.data_editor(
@@ -518,7 +539,9 @@ def _barras(
             disabled=["Barra", "Seção no Robot", "Material no Robot", "L (m)"],
             key=f"{chave}_barras",
             column_config={
-                "Perfil": st.column_config.SelectboxColumn(options=["", *sc.listar_perfis()]),
+                "Perfil": st.column_config.SelectboxColumn(
+                    options=["", *sc.listar_perfis(), *ct.CATALOGO_CANTONEIRAS]
+                ),
                 "Aço": st.column_config.SelectboxColumn(options=["", *vb.ACOS]),
                 "Tipo": st.column_config.SelectboxColumn(options=list(em.TIPOS_DE_BARRA)),
                 "Eixo forte": st.column_config.SelectboxColumn(
@@ -571,7 +594,7 @@ def _barras(
                     perfil=r["Perfil"] or "",
                     tipo=r["Tipo"] or "—",
                     eixo_forte=r["Eixo forte"] or "",
-                    aco=r["Aço"] or modelo["barras"][r["Barra"]]["material"],
+                    aco=r["Aço"] or robot.aco_do_robot(modelo["barras"][r["Barra"]]["material"]),
                     lx_m=comprimento(r["Lx (m)"]),
                     ly_m=comprimento(r["Ly (m)"]),
                     lb_m=comprimento(r["Lb (m)"]),
