@@ -441,6 +441,19 @@ def escrever_registro(
             larguras_mm=[60.0, 100.0],
         )
 
+    # 3b. origem dos esforços (modelo do Robot ou do SolidWorks)
+    from core.memorial_modelo import origem_dos_esforcos
+
+    origem = origem_dos_esforcos(registro)
+    if origem:
+        t.titulo("Origem dos esforços", nivel + 1)
+        t.tabela(
+            ["Item", "Registro"],
+            [[rotulo, texto_de_memorial(str(valor))] for rotulo, valor in origem],
+            legenda="Origem dos esforços",
+            larguras_mm=[60.0, 100.0],
+        )
+
     # 4. esforços (combinações)
     combinacoes = [c for c in _lista(resultados.get("combinacoes")) if isinstance(c, Mapping)]
     if combinacoes:

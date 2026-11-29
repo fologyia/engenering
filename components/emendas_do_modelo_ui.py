@@ -16,8 +16,10 @@ from core import emenda_pilar as ep
 from core import emendas_do_modelo as edm
 from core import leitura_do_modelo as ld
 from core import load_combinations as comb
+from core import memorial_modelo as mmod
 from core import plano_de_cargas as pc
 from core import tratamento_do_modelo as tm
+from core.project_store import obter_projeto_ativo
 
 PENDENTE = "emp_valores_pendentes"
 NOTAS = "emp_notas_da_origem"
@@ -221,7 +223,11 @@ def secao_todas_as_emendas(modelo: ModeloDoProjeto, padrao: ep.EntradaEmenda) ->
         },
     )
     botao_registrar_calculo(
-        edm.registro_das_emendas(verificadas, padrao, estados),
+        mmod.com_origem_solidworks(
+            edm.registro_das_emendas(verificadas, padrao, estados),
+            obter_projeto_ativo() or {},
+            elemento="Emendas dos pilares do modelo",
+        ),
         key="registrar_emendas_do_modelo",
         rotulo="Registrar todas as emendas no projeto ativo",
         identificar_peca=False,

@@ -1150,7 +1150,11 @@ def _vazio(valor: Any) -> bool:
 
 
 def _chave_interna(chave: str) -> bool:
-    return chave.endswith(("_id", "_ids")) or chave == "registro_origem"
+    from core.memorial_modelo import CHAVES_DE_ORIGEM  # vão no bloco "Origem dos esforços"
+
+    return (
+        chave.endswith(("_id", "_ids")) or chave == "registro_origem" or chave in CHAVES_DE_ORIGEM
+    )
 
 
 def pares_de_entrada(
@@ -1401,6 +1405,23 @@ def _bloco_nao_passou(
     return blocos
 
 
+def com_bloco_de_origem(
+    blocos: list[dict[str, Any]], registro: Mapping[str, Any]
+) -> list[dict[str, Any]]:
+    """O quadro "Origem dos esforços" (programa, modelo, revisão, elemento e combinação que
+    governa) logo depois da identificação do cálculo, no memorial do projeto e no de um módulo."""
+    from core.memorial_modelo import bloco_de_origem
+
+    bloco = bloco_de_origem(registro)
+    if bloco is None or any(b.get("legenda") == bloco["legenda"] for b in blocos):
+        return blocos
+    posicao = next(
+        (i for i, b in enumerate(blocos) if b.get("tipo") not in ("paragrafo", "destaque")),
+        len(blocos),
+    )
+    return [*blocos[:posicao], bloco, *blocos[posicao:]]
+
+
 def capitulo_de_verificacoes(
     registro: Mapping[str, Any],
     linhas: Sequence[Linha],
@@ -1486,7 +1507,7 @@ def capitulo_de_verificacoes(
             }
         )
     blocos.extend(_bloco_nao_passou(registro, linhas, resumo, formatar))
-    return {"titulo": titulo, "nivel": nivel, "blocos": blocos}
+    return {"titulo": titulo, "nivel": nivel, "blocos": com_bloco_de_origem(blocos, registro)}
 
 
 def tem_capitulo_de_calculo(registro: Mapping[str, Any]) -> bool:
@@ -1563,7 +1584,7 @@ def capitulo_de_calculo(
     conclusao = str(registro.get("conclusao") or "").strip()
     if conclusao and conclusao != destaque:  # o destaque já abre o capítulo
         blocos.append({"tipo": "paragrafo", "texto": f"Conclusão: {decimal_ptbr(conclusao)}"})
-    return {"titulo": titulo, "nivel": nivel, "blocos": blocos}
+    return {"titulo": titulo, "nivel": nivel, "blocos": com_bloco_de_origem(blocos, registro)}
 
 
 def _blocos_das_tabelas(registro: Mapping[str, Any]) -> list[dict[str, Any]]:

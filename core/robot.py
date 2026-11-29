@@ -1422,6 +1422,8 @@ def tabela_dos_casos(modelo: Mapping[str, Any]) -> dict[str, Any]:
         "legenda": legenda,
         "cabecalhos": ["ID", "Legenda", "Nome", "Natureza", "Tipo", "Estado-limite", "Análise"],
         "linhas": linhas,
+        "larguras": [600, 900, 2200, 1700, 1500, 1060, 1400],
+        "fonte": 7.2,
     }
 
 
@@ -1446,6 +1448,8 @@ def tabela_das_combinacoes(modelo: Mapping[str, Any]) -> dict[str, Any] | None:
         "de cada combinação são a soma dos casos simples multiplicados pelos fatores.",
         "cabecalhos": ["Combinação", "Estado-limite", "Definição", "Esforços"],
         "linhas": linhas,
+        "larguras": [1100, 1300, 5160, 1800],
+        "fonte": 7.0,
     }
 
 

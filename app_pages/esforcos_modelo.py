@@ -36,6 +36,7 @@ from core import leitura_do_modelo as ld
 from core import lista_de_material as lm
 from core import load_combinations as comb
 from core import malha_do_modelo as mm
+from core import memorial_modelo as mmod
 from core import plano_de_cargas as pc
 from core import quadro_fundacoes as qf
 from core import reacoes_nas_bases as rb
@@ -1042,7 +1043,9 @@ with st.container(border=True), secao_protegida("7. Verificação das barras"):
     )
     st.subheader("Registrar no projeto", help=AJUDA["reg_registrar"])
     botao_registrar_calculo(
-        vb.registro_das_barras(resultados, dados, estados),
+        mmod.com_origem_solidworks(
+            vb.registro_das_barras(resultados, dados, estados), projeto, elemento="Modelo inteiro"
+        ),
         key="registrar_esforcos_modelo",
         rotulo="Registrar a verificação das barras no projeto ativo",
         identificar_peca=False,

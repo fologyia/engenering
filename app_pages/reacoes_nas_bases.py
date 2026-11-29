@@ -17,6 +17,7 @@ from core import desenho_eixos_fundacao as de
 from core import diagnostico_do_modelo as dm
 from core import leitura_do_modelo as ld
 from core import lista_de_material as lm
+from core import memorial_modelo as mmod
 from core import plano_de_cargas as pc
 from core import quadro_fundacoes as qf
 from core import reacoes_nas_bases as rb
@@ -308,13 +309,17 @@ with secao_protegida("Reações nas bases"):
             st.markdown("**Registrar no projeto**", help=AJUDA["reg_reacoes"])
             cena = de.cena_do_projeto(geometria, reacoes, tipos=tipos) if geometria.corpos else None
             botao_registrar_calculo(
-                rb.registro_das_reacoes(
-                    reacoes,
-                    plano,
-                    eixos=eixos,
-                    pendentes=pendentes,
-                    cena=c3.cena_para_dicionario(cena) if cena is not None else None,
-                    legenda_da_cena=de.legenda_do_projeto(reacoes),
+                mmod.com_origem_solidworks(
+                    rb.registro_das_reacoes(
+                        reacoes,
+                        plano,
+                        eixos=eixos,
+                        pendentes=pendentes,
+                        cena=c3.cena_para_dicionario(cena) if cena is not None else None,
+                        legenda_da_cena=de.legenda_do_projeto(reacoes),
+                    ),
+                    projeto,
+                    elemento="Apoios do modelo",
                 ),
                 key="registrar_reacoes_nas_bases",
                 rotulo="Registrar as reações nas bases no projeto ativo",

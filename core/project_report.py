@@ -179,10 +179,25 @@ def _campo_legivel(chave: Any) -> str:
 def _chave_interna(chave: Any) -> bool:
     """Chaves de vínculo (UUIDs) e dados gravados só para redesenhar as figuras: não dizem nada
     impressas."""
+    from core.memorial_modelo import CHAVES_DE_ORIGEM  # vão no bloco "Origem dos esforços"
+
     texto = _texto(chave, "")
     return (
-        texto.endswith(("_id", "_ids")) or texto == "registro_origem" or texto in CHAVES_DE_FIGURA
+        texto.endswith(("_id", "_ids"))
+        or texto == "registro_origem"
+        or texto in CHAVES_DE_FIGURA
+        or texto in CHAVES_DE_ORIGEM
     )
+
+
+def _com_origem(capitulo: dict[str, Any], registro: Mapping[str, Any]) -> dict[str, Any]:
+    """O quadro "Origem dos esforços" também no capítulo genérico (os de verificações e de
+    cálculo já o trazem de ``core.memorial_verificacoes``)."""
+    from core.memorial_verificacoes import com_bloco_de_origem
+
+    blocos = blocos_da_secao(capitulo)
+    novos = com_bloco_de_origem(blocos, registro)
+    return capitulo if novos == blocos else {**capitulo, "blocos": novos}
 
 
 def _lista_de_mapas(valor: Any) -> bool:
@@ -878,6 +893,9 @@ def montar_modelo_relatorio(
     from core.robot_integracao import tabelas_de_proveniencia
 
     tabelas_base.extend(tabelas_de_proveniencia(registros))
+    from core.memorial_modelo import tabelas_do_modelo
+
+    tabelas_base.extend(tabelas_do_modelo(projeto))
     adicionar("base", {"tabelas": tabelas_base})
     contexto = metadata["contexto_estrutural"]
     referencias_por_calculo: list[list[str]] = []
@@ -1231,7 +1249,10 @@ def montar_modelo_relatorio(
                 for indice, registro in enumerate(grupo["registros"], start=1):
                     secoes.append(
                         {
-                            **capitulo_registro(f"{numero}.{indice_grupo}.{indice}", 3, registro),
+                            **_com_origem(
+                                capitulo_registro(f"{numero}.{indice_grupo}.{indice}", 3, registro),
+                                registro,
+                            ),
                             "registro_id": str(registro.get("id") or ""),
                         }
                     )
@@ -1239,7 +1260,9 @@ def montar_modelo_relatorio(
             for indice, registro in enumerate(registros_capitulos, start=1):
                 secoes.append(
                     {
-                        **capitulo_registro(f"{numero}.{indice}", 2, registro),
+                        **_com_origem(
+                            capitulo_registro(f"{numero}.{indice}", 2, registro), registro
+                        ),
                         "registro_id": str(registro.get("id") or ""),
                     }
                 )

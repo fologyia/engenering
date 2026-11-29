@@ -271,7 +271,8 @@ def test_cadastro_guiado_importa_registra_e_leva_ao_memorial(banco_com_projeto):
     pagina.run()
     pagina.text_input(key=f"{chave}_nome").set_value("Pórtico 2027")
     pagina.text_input(key=f"{chave}_revisao").set_value("A")
-    pagina.checkbox(key=f"{chave}_confirmado").check()
+    # Marcar a caixa roda a página de novo e só então o botão fica liberado, como no navegador.
+    pagina.checkbox(key=f"{chave}_confirmado").check().run()
     next(b for b in pagina.button if b.label == "Conferir tabelas").click().run()
     assert any("FX global (kN)" in d.value.columns for d in pagina.dataframe)
     assert not robot.ativo(obter_projeto_ativo())

@@ -75,7 +75,13 @@ _CAPITULOS_EMISSAO = {
     "resumo": "QUADRO RESUMO DE VERIFICAÇÕES E NOTAS EXECUTIVAS DE MONTAGEM",
     "anexos": CAPITULOS["anexos"],
 }
-_DESTINOS_EMISSAO = {"cargas": "entradas", "447": "placa", "461": "ancoragem", "420": "solda"}
+_DESTINOS_EMISSAO = {
+    "cargas": "entradas",
+    "modelo": "entradas",
+    "447": "placa",
+    "461": "ancoragem",
+    "420": "solda",
+}
 _CAMPOS_VERIFICACAO_EMISSAO = {
     "placa": (
         "Tensão de contato no concreto",
@@ -196,6 +202,10 @@ def _secao_calculo(registro: Mapping[str, Any]) -> str:
         return "509"
     if any(t in titulo for t in ("gradil", "grade de piso")):
         return "505"
+    # As reações para a fundação são resultado do modelo, não verificação da placa de base: o
+    # título "Reações nas bases" cairia no "base" logo abaixo.
+    if any(t in titulo for t in ("reacoes_nas_bases", "reações nas bases", "reacoes nas bases")):
+        return "modelo"
     if any(t in titulo for t in ("chumbador", "ancoragem")):
         return "461"
     if "solda" in titulo:
@@ -231,6 +241,30 @@ def _secao_calculo(registro: Mapping[str, Any]) -> str:
     if "forcas_localizadas" in titulo:
         return "338"
     return "elu"
+
+
+def _numero_br(valor: Any) -> str:
+    if isinstance(valor, (int, float)):
+        return f"{valor:.2f}".replace(".", ",")
+    return _texto(valor)
+
+
+def _solicitacao_e_resistencia(registro: Mapping[str, Any]) -> list[str]:
+    """Solicitação e resistência da verificação que governa o cálculo (a de maior aproveitamento),
+    com o nome dela; sem tabela de verificações, o que falta continua a preencher."""
+    from core.memorial_verificacoes import extrair_linhas
+
+    linhas = [l for l in (extrair_linhas(registro) or []) if l.aproveitamento is not None]
+    if not linhas:
+        return [VAZIO, VAZIO]
+    # O que reprova vem antes do maior aproveitamento: é o que o resumo precisa mostrar.
+    reprovadas = [l for l in linhas if l.status == "NÃO OK"]
+    governa = max(reprovadas or linhas, key=lambda l: l.aproveitamento or 0.0)
+    unidade = f" {governa.unidade}" if governa.unidade else ""
+    return [
+        f"{governa.nome}: {_numero_br(governa.solicitante)}{unidade}",
+        f"{_numero_br(governa.resistente)}{unidade}",
+    ]
 
 
 def montar_modelo_anglo(projeto, *, registros_ids=None, metadata_extra=None):
@@ -348,6 +382,20 @@ def montar_modelo_anglo(projeto, *, registros_ids=None, metadata_extra=None):
             for c in projeto.get("componentes", [])
         ],
     }
+    from core import memorial_modelo as mmod
+
+    estrutural = mmod.dados_do_modelo(projeto)
+    if estrutural:
+        # O modelo ativo (Robot ou SolidWorks) preenche os quadros de casos, combinações, perfis,
+        # travamentos, reações e barras; o cadastro manual de casos fica para quem não tem modelo.
+        quadros_do_modelo = mmod.quadros_anglo(projeto, estrutural)
+        tabelas.update({k: v for k, v in quadros_do_modelo.items() if v})
+        if not tabelas["geometria_emissao"] and quadros_do_modelo["perfis"]:
+            tabelas["geometria_emissao"] = [
+                [elemento, f"{perfil} · {aco}", barras]
+                for elemento, perfil, aco, barras in quadros_do_modelo["perfis"]
+            ]
+    tabelas["modelo_estrutural"] = mmod.tabelas_do_modelo(projeto) if estrutural else []
     textos = {
         "41": [projeto.get("objetivo")],
         "45": [projeto.get("descricao"), base.get("limitacoes")],
@@ -387,15 +435,15 @@ def montar_modelo_anglo(projeto, *, registros_ids=None, metadata_extra=None):
                 for linha in bloco["linhas"]
                 if isinstance(linha[2], tuple)
             ]
+            ordem = list(modelo["registros"])
             tabelas["quadro_emissao"] = [
                 [
                     " · ".join(v for v in (linha[1], linha[2][0]) if v != "-"),
-                    VAZIO,
-                    VAZIO,
+                    *_solicitacao_e_resistencia(ordem[i] if i < len(ordem) else {}),
                     linha[5],
                     linha[6],
                 ]
-                for linha in bloco["linhas"]
+                for i, linha in enumerate(bloco["linhas"])
                 if isinstance(linha[2], tuple)
             ]
     historico = [
@@ -653,9 +701,24 @@ def _render_emissao(doc, modelo, referencia):
                 for elemento, especificacao, fy, fu, _ in dados["materiais"]
             ]
             quadro("geometria", linhas, "Propriedades geométricas e materiais")
-            titulo("Esforços solicitantes críticos nos apoios")
-            quadro("apoios", [], "Esforços nos apoios por combinação simultânea")
-            if dados["casos"] or dados["elu_comb"] or dados["els_comb"]:
+            if dados["modelo_estrutural"]:
+                # Modelo estrutural, casos, combinações e esforços nos apoios por combinação
+                # simultânea, tirados do modelo ativo.
+                _render_calculo(
+                    doc,
+                    fim,
+                    {
+                        "titulo": "Modelo estrutural e esforços solicitantes",
+                        "tabelas": dados["modelo_estrutural"],
+                    },
+                    2,
+                )
+            else:
+                titulo("Esforços solicitantes críticos nos apoios")
+                quadro("apoios", [], "Esforços nos apoios por combinação simultânea")
+            if not dados["modelo_estrutural"] and (
+                dados["casos"] or dados["elu_comb"] or dados["els_comb"]
+            ):
                 titulo("Casos de carga e combinações cadastrados")
                 for codigo, nome_caso, origem, cargas in dados["casos"]:
                     paragrafo(f"{codigo} · {nome_caso} · {origem} · {cargas}")

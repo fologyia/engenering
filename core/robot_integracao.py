@@ -410,11 +410,23 @@ def tabelas_de_proveniencia(registros: Sequence[Mapping[str, Any]]) -> list[dict
             )
         ]
         estado = r.get("estado_dependencias") or {}
+        elemento = " · ".join(
+            v
+            for v in (
+                f"Barra {entradas['barra_robot']}" if entradas.get("barra_robot") else "",
+                f"Nó {entradas['no_robot']}" if entradas.get("no_robot") not in (None, "") else "",
+            )
+            if v
+        )
         calculos.append(
             [
                 str(r.get("titulo", "")),
+                elemento or "Modelo inteiro",
                 str(entradas.get("revisao_modelo_robot", "")),
-                str(entradas.get("origem_combinacoes") or "Casos simples do Robot"),
+                {"Robot": "Combinações do Robot", "Toolkit": "Plano de cargas (Toolkit)"}.get(
+                    str(entradas.get("origem_combinacoes") or ""),
+                    str(entradas.get("origem_combinacoes") or "Casos simples do Robot"),
+                ),
                 str(entradas.get("fonte_dos_esforcos_robot") or "Tabelas da remessa"),
                 str(estado.get("status") or "—"),
             ]
@@ -456,13 +468,14 @@ def tabelas_de_proveniencia(registros: Sequence[Mapping[str, Any]]) -> list[dict
                     "legenda": "Origem dos esforços por cálculo.",
                     "cabecalhos": [
                         "Cálculo",
+                        "Elemento",
                         "Revisão",
                         "Combinações",
                         "Fonte dos esforços",
                         "Atualidade",
                     ],
                     "linhas": calculos,
-                    "larguras": [2000, 800, 1900, 3100, 1560],
+                    "larguras": [2000, 1100, 700, 1600, 2600, 1360],
                 },
             ]
         )

@@ -250,3 +250,91 @@ def test_deslocamentos_de_servico_pela_soma_e_limite_anglo():
     assert no2.referencia_m == pytest.approx(3.0)
     assert no2.deslocamento_mm == pytest.approx((1.8**2 + 0.4**2) ** 0.5)
     assert no2.limite_mm == pytest.approx(7.5) and no2.status == rdl.OK
+
+
+def _projeto_com_modelo():
+    from core.projeto_documento import novo_projeto_documento
+
+    modelo = _com_definicao_e_deslocamentos()
+    projeto = novo_projeto_documento("Plataforma", codigo="PLT-01")
+    projeto.update({"id": "p1", robot.CAMPO: modelo, robot.CAMPO_ORIGEM: robot.ROBOT})
+    return projeto, modelo
+
+
+def test_memorial_recebe_modelo_casos_combinacoes_e_apoios_do_modelo():
+    from core import memorial_modelo as mmod
+
+    projeto, _ = _projeto_com_modelo()
+    dados = mmod.dados_do_modelo(projeto)
+    resumo = dict(map(tuple, dados["resumo"]["linhas"]))
+    assert resumo["Programa"] == "Autodesk Robot Structural Analysis"
+    assert resumo["Nós e barras"] == "4 nós · 3 barras"
+    assert [l[0] for l in dados["casos"]["linhas"]] == ["1", "2"]
+    assert any(l[0] == "ELU/3" for l in dados["combinacoes"]["linhas"])
+    apoio = dados["apoios"]["linhas"][0]
+    # N máx. no nó 1: ELU/1 = 1,25 × 9 + 1,5 × 18 = 38,25 kN de compressão.
+    assert apoio[0] == "Nó 1" and apoio[1] == ("38,25", "ELU/1")
+    quadros = mmod.quadros_anglo(projeto, dados)
+    assert quadros["reacoes"][0][:2] == ["Nó 1", "ELU/1"] and len(quadros["reacoes"][0]) == 8
+    assert all(len(l) == 4 for l in quadros["casos"] + quadros["perfis"] + quadros["elu_comb"])
+
+
+def test_bloco_de_origem_igual_em_todo_componente():
+    from core import memorial_modelo as mmod
+
+    projeto, modelo = _projeto_com_modelo()
+    dados = robot.dados_do_modelo(modelo)
+    linhas = ri.selecionar(modelo, dados, pc.PlanoDeCargas(()), "1", "0", "", comb.ELU_NORMAL)
+    registro = ri.registrar(
+        {"entradas": {}, "resultados": {}}, ri.fonte(projeto, barra="1", linhas=linhas[:1])
+    )
+    origem = dict(map(tuple, mmod.origem_dos_esforcos(registro)))
+    assert origem["Programa"] == "Autodesk Robot Structural Analysis"
+    assert origem["Elemento do modelo"] == "Barra 1"
+    assert origem["Combinação que governa"] == linhas[0].combinacao
+    from core.memorial_verificacoes import pares_de_entrada
+
+    assert not any(
+        "robot" in rotulo.casefold() for rotulo, _ in pares_de_entrada(registro, str, str)
+    )
+    sw = mmod.com_origem_solidworks({"entradas": {}}, {"esforcos_do_modelo": {}}, elemento="X")
+    assert mmod.origem_dos_esforcos(sw) == []  # sem resultados do SolidWorks, sem bloco
+
+
+def test_anglo_reacoes_nas_bases_fora_da_placa_e_resumo_com_solicitacao():
+    from core import memorial_anglo as ma
+
+    assert (
+        ma._secao_calculo({"modulo_id": "reacoes_nas_bases", "titulo": "Reações nas bases"})
+        == "modelo"
+    )
+    assert ma._DESTINOS_EMISSAO["modelo"] == "entradas"
+    registro = {
+        "resultados": {
+            "verificações": [
+                {
+                    "verificação": "Tração",
+                    "solicitante": 10.0,
+                    "resistente": 50.0,
+                    "unidade": "kN",
+                    "aproveitamento_pct": 20.0,
+                    "status": "OK",
+                },
+                {
+                    "verificação": "Esbeltez",
+                    "solicitante": 234.0,
+                    "resistente": 200.0,
+                    "unidade": "",
+                    "aproveitamento_pct": 117.0,
+                    "status": "NÃO OK",
+                },
+            ]
+        }
+    }
+    assert ma._solicitacao_e_resistencia(registro) == ["Esbeltez: 234,00", "200,00"]
+    projeto, _ = _projeto_com_modelo()
+    for layout in ("emissao", "completo"):
+        projeto["configuracao_relatorio"] = {"anglo": {"layout": layout}}
+        modelo = ma.montar_modelo_anglo(projeto)
+        assert modelo["tabelas_anglo"]["modelo_estrutural"]
+        assert ma.gerar_word_anglo(modelo)[:2] == b"PK"
