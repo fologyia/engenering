@@ -48,7 +48,8 @@ ONDE_NO_ROBOT = {
     "Esforços": "Resultados → Forças, aba Valores, pontos de divisão n = 5: Ctrl+A e Ctrl+C.",
     "Reações": "Resultados → Reações, aba Valores, eixos globais (ou o relatório completo).",
     "Deslocamentos": "Resultados → Deslocamentos, aba Valores (para o deslocamento horizontal).",
-    "Deflexões": "Resultados → Deflexões, aba Valores, com pontos de divisão (para a flecha).",
+    "Deflexões": "Resultados → Deflexões, aba Valores, com as envoltórias ELS+ e ELS− (para a "
+    "flecha das vigas).",
     "Membros": "Relatório completo: Membros - definição (Ly e Lz de cada barra).",
 }
 
@@ -345,6 +346,20 @@ def analisar(tabelas: Sequence[robot.Tabela], forcar: Mapping[str, str] | None =
             avisos.append(
                 "As forças só trazem as duas pontas de cada barra: o momento do meio do vão fica de "
                 "fora. No Robot, Forças → Seleção de valor da barra → Pontos → pontos de divisão n = 5."
+            )
+    deflexoes = escolhidas.get("Deflexões")
+    if deflexoes is not None and not deflexoes.extremos:
+        coluna = deflexoes.colunas.get(robot.ID_DEFLEXAO.nome)
+        casos_def = {
+            _t(linha[coluna]).rpartition("/")[2].strip()
+            for linha in deflexoes.tabela.linhas[deflexoes.cabecalho :]
+            if coluna is not None and coluna < len(linha) and "/" in _t(linha[coluna])
+        }
+        if casos_def and not any(c.endswith(("+", "-")) for c in casos_def):
+            avisos.append(
+                "As deflexões vieram só com o máximo de cada barra por caso, sem as envoltórias: o "
+                "máximo de casos diferentes não se soma, então a flecha das combinações fica de fora. "
+                "No Robot, inclua ELS+ e ELS− na tabela Deflexões."
             )
     decimal = _decimal_virgula([r for r in escolhidas.values()])
     return Remessa(

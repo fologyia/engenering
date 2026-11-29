@@ -3,7 +3,9 @@
 Deslocamento horizontal dos nós dos pilares (tabela de deslocamentos dos nós, eixos globais) contra
 H/divisor e flecha das vigas (tabela de deflexões das barras, relativa à corda) contra L/divisor,
 com os limites do critério Anglo (Tabelas 3 e 4). As combinações de serviço montadas pela soma dos
-casos simples já vêm com os deslocamentos somados (``core/robot.py``). Sem Streamlit.
+casos simples já vêm com os deslocamentos somados (``core/robot.py``). A tabela de deflexões sem
+pontos de divisão traz só o máximo de cada barra, que não se soma: aí a flecha vem da envoltória do
+Robot (ELS+ e ELS−), que já é o máximo entre as combinações da família. Sem Streamlit.
 """
 
 from __future__ import annotations
@@ -41,6 +43,7 @@ def familias_de_servico(modelo: Mapping[str, Any]) -> dict[str, str]:
     casos = modelo.get("casos", {})
     com_valores = set(modelo.get("deslocamentos") or {}) | set(modelo.get("deflexoes") or {})
     familias = {c.split("/")[0] for c in com_valores if "/" in c}
+    familias |= set(modelo.get("deflexoes_envoltorias") or {})
     return {f: casos[f]["nome"] for f in sorted(familias, key=int) if f in casos}
 
 
@@ -89,8 +92,11 @@ def flechas(
     limite: ca.LimiteDeDeslocamento,
     barras: Sequence[str],
 ) -> list[LinhaDeDeslocamento]:
-    """Maior flecha (relativa à corda, nos dois eixos locais) de cada barra indicada."""
+    """Maior flecha (relativa à corda, nos dois eixos locais) de cada barra indicada: entre as
+    combinações da família e, quando veio, a envoltória do Robot (maior |UY| e |UZ| de + e −)."""
     valores = modelo.get("deflexoes") or {}
+    envoltorias = modelo.get("deflexoes_envoltorias") or {}
+    envoltoria_rotulo = f"{_nome(modelo, familia)}± (envoltória do Robot)"
     nos = modelo["nos"]
     linhas = []
     for barra in barras:
@@ -99,19 +105,22 @@ def flechas(
             continue
         comprimento = math.dist(nos[str(ficha["nos"][0])], nos[str(ficha["nos"][1])])
         candidatos = [
-            (math.hypot(v[1], v[2]), c)
+            (math.hypot(v[1], v[2]), _nome(modelo, c))
             for c in _combinacoes(modelo, familia, valores)
             for v in valores[c].get(barra, {}).values()
         ]
+        envoltoria = envoltorias.get(familia, {}).get(barra)
+        if envoltoria is not None:
+            candidatos.append((math.hypot(envoltoria[1], envoltoria[2]), envoltoria_rotulo))
         if not candidatos:
             continue
-        maior, codigo = max(candidatos)
+        maior, combinacao = max(candidatos)
         linhas.append(
             LinhaDeDeslocamento(
                 f"Barra {barra}",
                 comprimento,
                 maior,
-                _nome(modelo, codigo),
+                combinacao,
                 limite.limite_mm(comprimento * 1000),
             )
         )

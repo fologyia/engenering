@@ -939,7 +939,8 @@ def _deslocamentos(
     elif vigas:
         st.caption(
             "Para a flecha das vigas, envie a tabela Deflexões do Robot (Resultados → Deflexões, aba "
-            "Valores, com pontos de divisão): os deslocamentos dos nós não mostram o meio do vão."
+            "Valores, com as envoltórias ELS+ e ELS−): os deslocamentos dos nós não mostram o meio "
+            "do vão."
         )
     if not tabelas:
         return

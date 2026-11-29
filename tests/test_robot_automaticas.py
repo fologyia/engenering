@@ -338,3 +338,43 @@ def test_anglo_reacoes_nas_bases_fora_da_placa_e_resumo_com_solicitacao():
         modelo = ma.montar_modelo_anglo(projeto)
         assert modelo["tabelas_anglo"]["modelo_estrutural"]
         assert ma.gerar_word_anglo(modelo)[:2] == b"PK"
+
+
+DEFLEXOES_POR_BARRA = """Barra/Caso;UX (mm);UY (mm);UZ (mm)
+ 1/ 1;0,0;-0,0;0,1
+ 2/ 1;0,0;0,0;-1,0
+ 2/ 2;0,0;0,1;-2,0
+ 2/ ELU+;0,0;0,4;0,6
+ 2/ ELU-;-0,0;-0,2;-4,5
+ 2/ ELS+;0,0;0,3;0,5
+ 2/ ELS-;-0,0;-0,1;-3,0
+"""
+
+
+def test_deflexoes_por_barra_usam_a_envoltoria_do_robot_e_nao_somam_maximos():
+    from core import criterio_anglo as ca
+    from core import robot_deslocamentos as rdl
+
+    casos = CASOS + "7;;ELS+;;Estático - Linear\n8;;ELS-;;Estático - Linear\n"
+    selecoes = _selecoes(_esforcos())
+    definicao = "Combinações/Comp.;Definição\nELS/ 1;1*1.00 + 2*1.00\n"
+    for tipo, texto in (
+        ("Casos", casos),
+        ("Combinações", definicao),
+        ("Deflexões", DEFLEXOES_POR_BARRA),
+    ):
+        (tabela,) = robot.ler_tabelas(f"{tipo}.txt", texto.encode("utf-8"))
+        selecoes[tipo] = robot.Selecao(tabela, 1, robot.colunas_sugeridas(tipo, tabela.linhas[0]))
+    assert robot.ID_DEFLEXAO.nome in selecoes["Deflexões"].colunas
+    modelo = robot.importar(selecoes, robot.Unidades(), "Pórtico", "A")
+    assert modelo["deflexoes"]["2"]["2"] == {robot.MAXIMO_DA_BARRA: [0.0, 0.1, -2.0]}
+    # O máximo de cada caso cai num ponto diferente da barra: ELS/1 não é a soma dos máximos.
+    assert "6/1" not in modelo["deflexoes"]
+    assert modelo["deflexoes_envoltorias"]["6"]["2"] == pytest.approx([0.0, 0.3, 3.0])
+    assert modelo["deflexoes_envoltorias"]["3"]["2"] == pytest.approx([0.0, 0.4, 4.5])
+    assert rdl.familias_de_servico(modelo) == {"3": "ELU", "6": "ELS"}
+    limite = ca.LimiteDeDeslocamento("Teste", 350, base="L")
+    (viga,) = rdl.flechas(modelo, "6", limite, ["2"])
+    assert viga.deslocamento_mm == pytest.approx((0.3**2 + 3.0**2) ** 0.5)
+    assert viga.combinacao == "ELS± (envoltória do Robot)"
+    assert viga.limite_mm == pytest.approx(4000 / 350)

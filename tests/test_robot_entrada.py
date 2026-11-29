@@ -81,3 +81,21 @@ def test_decimal_com_ponto_e_proxima_revisao():
         "R3",
         "2028",
     ]
+
+
+def test_deflexoes_barra_caso_coladas_com_uma_linha_solta_antes():
+    deflexoes = (
+        "deflexão\n"
+        "Barra/Caso;UX (mm);UY (mm);UZ (mm)\n"
+        " 1/ 1;0,0;-0,0;0,0\n"
+        " 1/ ELS+;0,0;0,1;0,2\n"
+        " 1/ ELS-;-0,0;-0,1;-0,2\n"
+    )
+    remessa = re_.analisar(re_.tabelas_coladas([deflexoes]))
+    item = next(i for i in remessa.conferencia if i.tipo == "Deflexões")
+    assert item.estado == re_.OK and item.linhas == 3
+    assert not any("envoltórias" in a for a in remessa.avisos)
+    # Sem as envoltórias, a flecha das combinações não sai: o programa avisa.
+    so_casos = "Barra/Caso;UX (mm);UY (mm);UZ (mm)\n 1/ 1;0,0;-0,0;0,0\n 1/ 2;0,0;0,1;0,0\n"
+    avisos = re_.analisar(re_.tabelas_coladas([so_casos])).avisos
+    assert any("ELS+ e ELS−" in a for a in avisos)

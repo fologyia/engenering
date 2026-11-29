@@ -78,6 +78,11 @@ ID_ESFORCO = _coluna(
     opcional=True,
 )
 ID_REACAO = _coluna("Identificação da reação", "Nó/Caso|Node/Case", opcional=True)
+# A tabela Deflexões do Robot sem pontos de divisão: uma linha por barra e caso, com a maior
+# deflexão da barra naquele caso.
+ID_DEFLEXAO = _coluna("Identificação da deflexão", "Barra/Caso|Bar/Case|Member/Case", opcional=True)
+#: Chave da posição quando a linha é a maior deflexão da barra, não um ponto dela.
+MAXIMO_DA_BARRA = "máx"
 DESLOCAMENTOS = tuple(_coluna(c, f"D{c[-1]}|{c[-1]}|{c.capitalize()}") for c in ("UX", "UY", "UZ"))
 NATUREZA = _coluna(
     "Natureza", "Nature|Load nature|Case nature|Natureza do caso|Tipo", opcional=True
@@ -125,9 +130,10 @@ ESQUEMAS = {
     # Deflexões das barras (Resultados → Deflexões): deslocamento relativo à corda, eixos locais.
     "Deflexões": (
         ID_ESFORCO,
+        ID_DEFLEXAO,
         BARRA,
         CASO,
-        _coluna("Posição", "Position|Point|Ponto|Abscissa|x|x/L|Rel. position"),
+        _coluna("Posição", "Position|Point|Ponto|Abscissa|x|x/L|Rel. position", opcional=True),
         *DESLOCAMENTOS,
     ),
     # Tabela "Membros - definição" do Robot: comprimentos de flambagem de cada membro.
@@ -138,11 +144,12 @@ ESQUEMAS = {
         _coluna("Lz", "Lz (m)|Buckling length Z|Comprimento de flambagem Z"),
     ),
 }
-IDENTIFICACOES = {
-    "Esforços": (ID_ESFORCO.nome, {"Barra", "Caso", "Posição"}),
-    "Reações": (ID_REACAO.nome, {"Nó", "Caso"}),
-    "Deslocamentos": (ID_REACAO.nome, {"Nó", "Caso"}),
-    "Deflexões": (ID_ESFORCO.nome, {"Barra", "Caso", "Posição"}),
+#: Colunas agrupadas ("Barra/Ponto/Caso") que dispensam as separadas, por tipo de tabela.
+IDENTIFICACOES: dict[str, tuple[tuple[str, set[str]], ...]] = {
+    "Esforços": ((ID_ESFORCO.nome, {"Barra", "Caso", "Posição"}),),
+    "Reações": ((ID_REACAO.nome, {"Nó", "Caso"}),),
+    "Deslocamentos": ((ID_REACAO.nome, {"Nó", "Caso"}),),
+    "Deflexões": ((ID_ESFORCO.nome, {"Barra", "Caso"}), (ID_DEFLEXAO.nome, {"Barra", "Caso"})),
 }
 
 
@@ -267,9 +274,9 @@ def sugerir_cabecalho(esquema: str, tabela: Tabela) -> tuple[int, int]:
 def campos_obrigatorios(tipo: str, mapeadas: Mapping[str, int] | None = None) -> set[str]:
     campos = {c.nome for c in ESQUEMAS[tipo] if c.obrigatoria}
     if tipo in IDENTIFICACOES and mapeadas:
-        agrupada, separadas = IDENTIFICACOES[tipo]
-        if agrupada in mapeadas:
-            return campos - separadas
+        for agrupada, separadas in IDENTIFICACOES[tipo]:
+            if agrupada in mapeadas:
+                return campos - separadas
     return campos
 
 
@@ -871,38 +878,73 @@ def _ler_deslocamentos(
     return dict(saida)
 
 
+def _familia_da_envoltoria(codigo: str, casos: Mapping[str, Mapping[str, Any]]) -> str | None:
+    """ "ELS+" → o código da família "ELS" (a envoltória é o máximo das combinações dela)."""
+    rotulo = _rotulo(casos.get(codigo, {}).get("nome"))
+    if rotulo[-1:] not in ("+", "-"):
+        return None
+    achados = [
+        k for k, c in casos.items() if "/" not in k and _rotulo(c.get("nome")) == rotulo[:-1]
+    ]
+    return achados[0] if len(achados) == 1 else None
+
+
 def _ler_deflexoes(
     tabela: Selecao,
     unidades: Unidades,
     corpos: Mapping[str, ld.CorpoDoModelo],
     barras: Mapping[str, Mapping[str, Any]],
     casos: dict[str, dict[str, Any]],
-) -> dict[str, dict[str, dict[str, list[float]]]]:
-    """Deflexão de cada barra (relativa à corda, eixos locais), caso → barra → x/L, em mm."""
+) -> tuple[dict[str, dict[str, dict[str, list[float]]]], dict[str, dict[str, list[float]]]]:
+    """Deflexão de cada barra (relativa à corda, eixos locais), em mm: caso → barra → x/L e, à
+    parte, a envoltória de cada família (ELS+ e ELS− → família ELS → barra → maior |U|).
+
+    Sem pontos de divisão (identificação Barra/Caso), cada linha é a maior deflexão da barra no
+    caso, guardada na posição ``MAXIMO_DA_BARRA``.
+    """
     _recusar_extremos(tabela)
-    unidade_posicao = _unidade_da_posicao(tabela, unidades.posicao)
     agrupada = tabela.colunas.get(ID_ESFORCO.nome)
+    curta = tabela.colunas.get(ID_DEFLEXAO.nome)
+    com_posicao = agrupada is not None or "Posição" in tabela.colunas
+    unidade_posicao = _unidade_da_posicao(tabela, unidades.posicao) if com_posicao else ""
     saida: dict[str, dict[str, dict[str, list[float]]]] = defaultdict(lambda: defaultdict(dict))
+    envoltorias: dict[str, dict[str, list[float]]] = defaultdict(dict)
     for numero, linha in tabela.registros():
         with _na_linha(tabela, numero):
-            if agrupada is None:
-                id_barra, ponto, id_caso = linha["Barra"], linha["Posição"], linha["Caso"]
-            else:
+            ponto = ""
+            if agrupada is not None:
                 texto = _texto(linha[ID_ESFORCO.nome])
                 if not re.match(r"^\s*\d+\s*/", texto):
                     continue
                 id_barra, ponto, id_caso = _separar_identificacao(texto, 3)
+            elif curta is not None:
+                texto = _texto(linha[ID_DEFLEXAO.nome])
+                if not re.match(r"^\s*\d+\s*/", texto):
+                    continue
+                id_barra, id_caso = _separar_identificacao(texto, 2)
+            else:
+                id_barra, id_caso = linha["Barra"], linha["Caso"]
             barra = str(_inteiro(id_barra))
             if barra not in corpos:
                 raise ValueError(f"barra {barra} ausente da tabela de barras")
+            vetor = list(_vetor_mm(tabela, linha, unidades))
+            codigo = _codigo_do_resultado(id_caso, casos)
+            if casos.get(codigo.split("/")[0], {}).get("tipo") == ENVOLTORIA:
+                familia = _familia_da_envoltoria(codigo.split("/")[0], casos)
+                if familia is not None:
+                    previo = envoltorias[familia].get(barra, [0.0, 0.0, 0.0])
+                    envoltorias[familia][barra] = [
+                        max(a, abs(b)) for a, b in zip(previo, vetor, strict=True)
+                    ]
+                continue
             caso = _caso_do_resultado(id_caso, None, casos)
             if caso is None:
                 continue
             comprimento = corpos[barra].comprimento_m
-            posicao = (
-                _posicao(linha["Posição"], unidade_posicao, unidades, comprimento)
-                if "Posição" in linha
-                else _posicao_na_identificacao(
+            if "Posição" in linha:
+                posicao = _posicao(linha["Posição"], unidade_posicao, unidades, comprimento)
+            elif agrupada is not None:
+                posicao = _posicao_na_identificacao(
                     ponto,
                     barras[barra],
                     por_posicao=False,
@@ -910,9 +952,18 @@ def _ler_deflexoes(
                     unidades=unidades,
                     comprimento=comprimento,
                 )
-            )
-            saida[caso][barra][posicao] = list(_vetor_mm(tabela, linha, unidades))
-    return {c: {b: dict(p) for b, p in v.items()} for c, v in saida.items()}
+            else:
+                posicao = MAXIMO_DA_BARRA
+            saida[caso][barra][posicao] = vetor
+    return (
+        {c: {b: dict(p) for b, p in v.items()} for c, v in saida.items()},
+        {f: dict(v) for f, v in envoltorias.items()},
+    )
+
+
+def so_maximos_da_barra(deflexoes: Mapping[str, Mapping[str, Mapping[str, Any]]]) -> bool:
+    """A tabela veio sem pontos de divisão: cada valor é o máximo da barra no caso."""
+    return any(MAXIMO_DA_BARRA in pontos for v in deflexoes.values() for pontos in v.values())
 
 
 def _soma_de_vetores(
@@ -987,19 +1038,24 @@ def _codigo_pelo_nome(texto: str, casos: Mapping[str, Mapping[str, Any]]) -> str
     return f"{achados[0]}/{int(sub)}"
 
 
+def _codigo_do_resultado(valor: object, casos: Mapping[str, Mapping[str, Any]]) -> str:
+    """O código como vem na linha: "3", "6/4", ou pelo nome ("ELU/4" → "6/4", "ELS+" → "10")."""
+    try:
+        return _caso(valor)
+    except ValueError:
+        pelo_nome = _codigo_pelo_nome(_texto(valor), casos)
+        if pelo_nome is None:
+            raise
+        return pelo_nome
+
+
 def _caso_do_resultado(
     valor: object,
     componente: object,
     casos: dict[str, dict[str, Any]],
 ) -> str | None:
     """O caso de uma linha de resultado; ``None`` quando é uma envoltória (ELU+, ELU-)."""
-    try:
-        codigo = _caso(valor)
-    except ValueError:
-        pelo_nome = _codigo_pelo_nome(_texto(valor), casos)
-        if pelo_nome is None:
-            raise
-        codigo = pelo_nome
+    codigo = _codigo_do_resultado(valor, casos)
     if casos.get(codigo.split("/")[0], {}).get("tipo") == ENVOLTORIA:
         return None
     if _texto(componente) not in ("", "-", "0", "0.0"):
@@ -1294,13 +1350,16 @@ def importar(
         if "Deslocamentos" in tabelas
         else {}
     )
-    deflexoes = (
+    deflexoes, envoltorias_das_deflexoes = (
         _ler_deflexoes(tabelas["Deflexões"], unidades, corpos, barras, casos)
         if "Deflexões" in tabelas
-        else {}
+        else ({}, {})
     )
     _soma_de_vetores(casos, deslocamentos, 1)
-    _soma_de_vetores(casos, deflexoes, 2)
+    if not so_maximos_da_barra(deflexoes):
+        # O máximo de cada caso cai num ponto diferente da barra: somar máximos não é a deflexão
+        # da combinação. Sem pontos de divisão, a flecha vem das envoltórias do Robot.
+        _soma_de_vetores(casos, deflexoes, 2)
     envoltorias = [f"{k} · {c['nome']}" for k, c in casos.items() if c["tipo"] == ENVOLTORIA]
     casos = {k: c for k, c in casos.items() if c["tipo"] != ENVOLTORIA}
     mesmo_modelo = anterior.get("nome") == nome
@@ -1369,6 +1428,7 @@ def importar(
             "comprimentos_do_robot": comprimentos_do_robot,
             "deslocamentos": deslocamentos,
             "deflexoes": deflexoes,
+            "deflexoes_envoltorias": envoltorias_das_deflexoes,
             "reacoes": am.para_dicionario(reacoes),
             "geometria": ld.para_dicionario(
                 ld.GeometriaDoModelo(
