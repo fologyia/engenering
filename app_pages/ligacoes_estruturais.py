@@ -1298,17 +1298,33 @@ elif tipo == lg.CHAPA_DE_CABECA:
             key="lig_cc_cobertura", persist_state="session", help=AJUDA["cobertura_cabeca"],
         )  # fmt: skip
         if cobertura_cc == lcc.COBRE_SECAO:
-            extensao_cc = c[1].number_input(
-                "Sobra além de cada mesa (mm)", 0.0, 200.0, CC.extensao_mm, 5.0,
-                key="lig_cc_extensao", persist_state="session", help=AJUDA["extensao_cabeca"],
+            tamanhos_cc = list(lcc.TAMANHOS)
+            tamanho_cc = c[1].selectbox(
+                "Tamanho da chapa", tamanhos_cc, format_func=lcc.TAMANHOS.get,
+                index=_indice(tamanhos_cc, CC.tamanho), key="lig_cc_tamanho",
+                persist_state="session", help=AJUDA["tamanho_cabeca"],
             )  # fmt: skip
             perna_mesa_cc = c[2].number_input(
                 "Perna do filete nas mesas (mm)", 3.0, 25.0, CC.perna_mesa_mm, 1.0,
                 key="lig_cc_perna_mesa", persist_state="session", help=AJUDA["perna_mesa_cabeca"],
             )  # fmt: skip
         else:
-            extensao_cc = _valor("lig_cc_extensao", CC.extensao_mm)
+            tamanho_cc = _valor("lig_cc_tamanho", CC.tamanho)
             perna_mesa_cc = _valor("lig_cc_perna_mesa", CC.perna_mesa_mm)
+        if cobertura_cc == lcc.COBRE_SECAO and tamanho_cc == lcc.TAMANHO_MAIOR:
+            c = st.columns(3)
+            extensao_cc = c[0].number_input(
+                "Sobra acima e abaixo das mesas (mm)", 0.0, 200.0, CC.extensao_mm, 5.0,
+                key="lig_cc_extensao", persist_state="session", help=AJUDA["extensao_cabeca"],
+            )  # fmt: skip
+            sobra_lateral_cc = c[1].number_input(
+                "Sobra dos lados (mm)", 0.0, 200.0, CC.sobra_lateral_mm, 5.0,
+                key="lig_cc_sobra_lateral", persist_state="session",
+                help=AJUDA["sobra_lateral_cabeca"],
+            )  # fmt: skip
+        else:
+            extensao_cc = _valor("lig_cc_extensao", CC.extensao_mm)
+            sobra_lateral_cc = _valor("lig_cc_sobra_lateral", CC.sobra_lateral_mm)
         c = st.columns(4)
         t_cc = c[0].number_input(
             "Espessura da chapa (mm)", 3.0, 50.0, CC.t_chapa_mm, 0.5, key="lig_cc_t",
@@ -1353,7 +1369,7 @@ elif tipo == lg.CHAPA_DE_CABECA:
             arranjos_cc = list(lcc.ARRANJOS_U)
             arranjo_cc = st.selectbox(
                 "Arranjo dos parafusos na viga U", arranjos_cc, format_func=lcc.ARRANJOS_U.get,
-                key="lig_cc_arranjo", persist_state="session", help=AJUDA["arranjo_u_cabeca"],
+                index=_indice(arranjos_cc, CC.arranjo_u), key="lig_cc_arranjo", persist_state="session", help=AJUDA["arranjo_u_cabeca"],
             )  # fmt: skip
         else:
             arranjo_cc = _valor("lig_cc_arranjo", CC.arranjo_u)
@@ -1412,6 +1428,8 @@ elif tipo == lg.CHAPA_DE_CABECA:
         perna_mesa_mm=float(perna_mesa_cc),  # type: ignore[arg-type]
         arranjo_u=str(arranjo_cc),
         distancia_alma_mm=float(distancia_cc),  # type: ignore[arg-type]
+        tamanho=str(tamanho_cc),
+        sobra_lateral_mm=float(sobra_lateral_cc),  # type: ignore[arg-type]
     )
 elif tipo == lg.BARRA_PARAFUSADA:
     BP = PADRAO_BARRA_PARAFUSADA

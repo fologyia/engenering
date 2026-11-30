@@ -2243,8 +2243,8 @@ def calcular(entrada: Any) -> ResultadoLigacao:
 _METODO = {
     CHAPA_DE_CABECA: (
         "Ligação flexível (rotulada) por chapa de cabeça: a cortante passa da alma da viga (perfil "
-        "W, I ou U) à chapa pelos dois filetes ao longo da alma e da chapa ao apoio pelas duas "
-        "linhas de parafusos, cada parafuso com V/n. Parafusos ao corte e ao contato com "
+        "W, I ou U) à chapa pelos filetes ao longo da alma e da chapa ao apoio pelas linhas de "
+        "parafusos, cada parafuso com V/n (no U só por dentro, com o momento V·e). Parafusos ao corte e ao contato com "
         "rasgamento na chapa e no apoio (6.3.3.2 e 6.3.3.3); chapa ao cisalhamento nas duas "
         "seções pelos furos (6.5.5) e ao colapso por rasgamento (6.5.6); solda pela tabela das "
         "soldas, metal-base da alma e da chapa junto à solda (6.5.5) e limites do filete (6.2.6); "
@@ -2307,8 +2307,12 @@ _PREMISSAS = {
     CHAPA_DE_CABECA: [
         "Ligação só com cortante (rotulada); a tração com alavanca e o momento são de outras "
         "páginas (Projeto de parafusos, Ligação rígida).",
-        "Chapa centrada na alma, entre as mesas; a solda corre nos dois lados da alma, com o "
-        "comprimento efetivo igual à altura soldada menos duas pernas.",
+        "Chapa só na alma (centrada na altura da viga) ou em todo o contorno, do tamanho do perfil "
+        "ou maior; a cortante passa toda pelos filetes da alma (os das mesas não contam), com o "
+        "comprimento efetivo igual à altura soldada menos duas pernas; nas bordas rentes ao "
+        "perfil não há assento para o filete.",
+        "A porca (ou a cabeça) sextavada pesada precisa caber entre a alma, as mesas e os filetes: "
+        "o círculo que ela varre ao girar, sem folga para a chave.",
         "Força para baixo: o rasgamento no contato vai do furo de cima até o topo da chapa.",
         "Apoio verificado só no contato dos parafusos; o apoio como um todo fica para o cálculo "
         "dele.",

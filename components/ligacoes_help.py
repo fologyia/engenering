@@ -498,8 +498,8 @@ AJUDA: dict[str, str] = {
         "alma do pilar), em mm: entra no contato dos parafusos."
     ),
     "sec_chapa_cabeca": (
-        "A chapa de cabeça soldada na ponta da viga, com filetes nos dois lados da alma. A altura "
-        "e a largura saem da disposição dos parafusos."
+        "A chapa de cabeça soldada na ponta da viga: só na alma (chapa curta) ou em todo o "
+        "contorno (alma e mesas), do tamanho do perfil ou maior que ele."
     ),
     "t_chapa_cabeca": (
         "A espessura da chapa, em mm. Chapa fina (até uns 10 mm) deixa a ligação girar como "
@@ -521,29 +521,43 @@ AJUDA: dict[str, str] = {
         "mm) deixa a chapa deformar e a ligação girar; também dá espaço para a chave junto à alma."
     ),
     "borda_lateral_cabeca": (
-        "Distância do centro do parafuso até a borda lateral da chapa, em mm."
+        "A menor distância do centro do furo à borda lateral da chapa, em mm. Na chapa do "
+        "tamanho do perfil, a borda é a que o perfil dá (o programa calcula e confere)."
     ),
     "cobertura_cabeca": (
-        "Só a alma: a chapa curta, entre as mesas, soldada só na alma — a ligação flexível "
-        "(rotulada). Alma e mesas: a chapa na altura toda da viga, soldada também nas mesas — ela "
-        "trava a rotação da ponta e a ligação passa momento ao apoio."
+        "Só a alma: a chapa curta, soldada só na alma — a ligação flexível (rotulada); se ela for "
+        "mais alta que o vão entre as mesas, só encosta nelas. Alma e mesas: a chapa na altura "
+        "toda e a viga soldada em todo o contorno — ela trava a rotação da ponta e a ligação "
+        "passa momento ao apoio."
+    ),
+    "tamanho_cabeca": (
+        "Do tamanho do perfil: a chapa tem a altura da viga e a largura das mesas (no U, das "
+        "costas da alma à ponta das mesas); nas bordas rentes não há assento para o filete, que "
+        "fica só por dentro. Maior que o perfil: a chapa sobra acima, abaixo e dos lados, e o "
+        "filete corre também por fora — a solda em todo o contorno."
     ),
     "extensao_cabeca": (
-        "Quanto a chapa passa além de cada mesa, em mm (zero: a chapa termina rente às mesas)."
+        "Quanto a chapa passa além de cada mesa, acima e abaixo, em mm. Com pelo menos a perna "
+        "do filete, as mesas levam filete também por fora."
+    ),
+    "sobra_lateral_cabeca": (
+        "Quanto a chapa passa das pontas das mesas e, no U, das costas da alma, em mm. Com pelo "
+        "menos a perna do filete, as pontas e as costas levam filete. A chapa cresce sozinha se "
+        "os parafusos pedirem mais (a borda lateral)."
     ),
     "perna_mesa_cabeca": (
         "A perna dos filetes que ligam as mesas à chapa, em mm (nas duas faces de cada mesa)."
     ),
     "arranjo_u_cabeca": (
-        "Na viga U: dois lados da alma = 4 parafusos, uma linha por fora e uma por dentro do U, à "
-        "mesma distância da alma (a força fica no eixo da alma). Dentro do U = 2 parafusos numa "
-        "linha só, entre a alma e a ponta das mesas; a chapa passa das costas da alma só o "
-        "assento da solda de fora e o "
-        "programa soma o momento da distância entre a alma e os parafusos."
+        "Na viga U: só por dentro = uma linha de parafusos dentro do U (2 parafusos com 2 por "
+        "linha); o programa soma o momento da distância entre a alma e os parafusos. Por dentro "
+        "e por fora = uma linha dentro do U e outra atrás da alma, à mesma distância da alma (4 "
+        "parafusos com 2 por linha; a força fica no eixo da alma); pede a chapa maior que o "
+        "perfil, para ter chapa atrás da alma."
     ),
     "distancia_alma_cabeca": (
-        "Da face da alma ao centro do furo, em mm. Deixe espaço para a solda e para a chave (pelo "
-        "menos o diâmetro do parafuso além da perna) e, por dentro do U, para o parafuso caber "
-        "antes da ponta das mesas."
+        "Da face da alma ao centro do furo, em mm. A porca (ou a cabeça) precisa caber entre a "
+        "alma, as mesas e os filetes: o programa confere com o círculo que ela varre ao girar, "
+        "sem folga para a chave."
     ),
 }
