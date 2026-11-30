@@ -526,6 +526,19 @@ def do_projeto(projeto: Mapping[str, object]) -> ReacoesNasBases:
     )
 
 
+def nome_do_pe_robot(no: int | str) -> str:
+    """O nome do pé de um nó de apoio do Robot: o mesmo nas Reações e nas Placas de base."""
+    return f"Nó {no}"
+
+
+def nome_da_base(pe: Pe) -> str:
+    """O pé e o pilar que chega nele, como as Placas de base e as Reações nas bases mostram."""
+    if not pe.pilar:
+        return pe.rotulo
+    pilar = pe.pilar if not pe.pilar.isdigit() else f"barra {pe.pilar}"
+    return f"{pe.rotulo} · pilar {pilar}"
+
+
 def montar_do_robot(modelo: Mapping[str, Any]) -> ReacoesNasBases:
     """Uma fundação por nó de apoio do Robot, com reações globais dos casos simples."""
     from core import robot
@@ -536,7 +549,22 @@ def montar_do_robot(modelo: Mapping[str, Any]) -> ReacoesNasBases:
     for no in modelo.get("nos_apoiados", ()):
         ponto = modelo["nos"][str(no)]
         nos.setdefault(no, (ponto[0], ponto[1], ponto[2]))
-    pes = tuple(Pe(f"Nó {no}", ponto, apoio=str(no)) for no, ponto in sorted(nos.items()))
+    from core import robot_integracao as ri
+
+    try:
+        pilares = ri.pilares_nas_bases(modelo, robot.dados_do_modelo(modelo))
+    except (KeyError, TypeError, ValueError):
+        pilares = {}
+    pes = tuple(
+        Pe(
+            nome_do_pe_robot(no),
+            ponto,
+            pilar=pilares[no].barra if no in pilares else "",
+            perfil=pilares[no].perfil if no in pilares else "",
+            apoio=str(no),
+        )
+        for no, ponto in sorted(nos.items())
+    )
     acoes = []
     faltam = []
     for codigo, caso in casos.items():

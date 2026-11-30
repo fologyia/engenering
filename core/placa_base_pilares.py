@@ -21,6 +21,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from core import base_de_pilar as bdp
 from core import base_plate as bp
 from core import criterio_anglo as ca
 from core import esforcos_modelo as em
@@ -711,3 +712,155 @@ def registro_das_placas(
         conclusao=destaque,
         responsavel=responsavel,
     )
+
+
+# ---------------------------------------------------------------------------------------------
+# Placa padronizada: os pés da estrutura com o nome das Reações nas bases
+# ---------------------------------------------------------------------------------------------
+#: Separa o pé do nome da combinação quando as combinações de todos os pés vão juntas.
+SEPARADOR_DO_PE = " · "
+
+
+@dataclass(frozen=True)
+class BaseDoModelo:
+    """Um pé da estrutura (o mesmo nome da página Reações nas bases), o pilar que chega nele e as
+    combinações ELU na base, já no sistema da placa (as linhas da tabela de combinações)."""
+
+    pe: str
+    pilar: str
+    perfil: str
+    casos: tuple[Mapping[str, Any], ...] = ()
+    motivo: str = ""  # por que ficou sem combinações
+
+    @property
+    def nome(self) -> str:
+        from core import reacoes_nas_bases as rb
+
+        return rb.nome_da_base(rb.Pe(self.pe, None, self.pilar, self.perfil))
+
+    def casos_com_o_pe(self) -> list[dict[str, Any]]:
+        """As combinações com o nome do pé na frente ("Nó 1 · ELU 1"), para juntar os pés."""
+        return [{**c, "nome": f"{self.pe}{SEPARADOR_DO_PE}{c['nome']}"} for c in self.casos]
+
+
+def _bases_do_solidworks(projeto: Mapping[str, Any], estado: str) -> list[BaseDoModelo]:
+    from core import reacoes_nas_bases as rb
+    from core import tratamento_do_modelo as tm
+
+    pilares = {
+        p.pilar: p
+        for p in combinacoes_dos_pilares(
+            tm.do_projeto(projeto).dados, pc.plano_do_projeto(projeto), (estado,)
+        )
+    }
+    try:
+        pes = [pe for pe in rb.do_projeto(projeto).pes if pe.pilar]
+    except (ArithmeticError, ValueError, KeyError, TypeError):
+        pes = []
+    if not pes:  # sem as reações: os pilares na ordem do quadro, com o nome do pilar
+        pes = [rb.Pe(nome, None, nome, p.perfil) for nome, p in pilares.items()]
+    saida = []
+    for pe in pes:
+        p = pilares.get(pe.pilar)
+        if p is None:
+            saida.append(
+                BaseDoModelo(pe.rotulo, pe.pilar, pe.perfil, motivo="sem a força na base do pilar")
+            )
+        else:
+            saida.append(BaseDoModelo(pe.rotulo, pe.pilar, p.perfil, tuple(p.entradas_placa())))
+    return saida
+
+
+def _bases_do_robot(projeto: Mapping[str, Any], estado: str) -> list[BaseDoModelo]:
+    from core import reacoes_nas_bases as rb
+    from core import robot
+    from core import robot_integracao as ri
+
+    modelo = robot.modelo_do_projeto(projeto)
+    dados = robot.dados_do_modelo(modelo)
+    plano = pc.plano_do_projeto(projeto)
+    pilares = ri.pilares_nas_bases(modelo, dados)
+    saida = []
+    for pe in rb.montar_do_robot(modelo).pes:
+        pilar = pilares.get(int(pe.apoio)) if pe.apoio.isdigit() else None
+        if pilar is None:
+            saida.append(
+                BaseDoModelo(pe.rotulo, "", "", motivo="nenhum pilar vertical chega no nó")
+            )
+            continue
+        perfil = pilar.perfil
+        try:
+            entradas, _ = ri.entradas_da_placa(modelo, dados, plano, pilar, estado)
+        except (robot.ImportacaoRobotInvalida, KeyError, ValueError) as erro:
+            saida.append(BaseDoModelo(pe.rotulo, pilar.barra, perfil, motivo=str(erro)))
+            continue
+        saida.append(BaseDoModelo(pe.rotulo, pilar.barra, perfil, tuple(entradas)))
+    return saida
+
+
+def bases_do_projeto(
+    projeto: Mapping[str, Any] | None, estado: str = "ELU normal"
+) -> list[BaseDoModelo]:
+    """Os pés do projeto com o pilar e as combinações ELU na base de cada um (vazio sem modelo).
+
+    Pelo Robot (origem do modelo Robot) ou pelos esforços do SolidWorks; o nome de cada pé é o da
+    página Reações nas bases, para a placa e a fundação falarem do mesmo pé."""
+    if not projeto:
+        return []
+    from core import robot
+
+    try:
+        if robot.ativo(projeto):
+            return _bases_do_robot(projeto, estado)
+        return _bases_do_solidworks(projeto, estado)
+    except (ArithmeticError, ValueError, KeyError, TypeError):
+        return []
+
+
+def _pe_da_combinacao(nome: str) -> str:
+    return nome.split(SEPARADOR_DO_PE, 1)[0]
+
+
+_ORDEM_DO_STATUS = {"NÃO OK": 3, "ALERTA": 2, "OK": 1}
+
+
+@dataclass(frozen=True)
+class ResumoDoPe:
+    pe: str
+    status: str
+    situacao: str
+    aproveitamento: float
+    combinacao: str
+    governa: str
+    t_p_min_mm: float | None
+
+
+def resumo_por_pe(resultado: bdp.ResultadoBase) -> list[ResumoDoPe]:
+    """A envoltória de vários pés (combinações "pé · combinação") separada pé a pé: a situação, o
+    aproveitamento e a combinação que manda em cada um, na ordem em que os pés entraram."""
+    por_pe: dict[str, list[bdp.ResultadoDoCaso]] = {}
+    for item in resultado.casos:
+        por_pe.setdefault(_pe_da_combinacao(item.caso.nome), []).append(item)
+    saida = []
+    for pe, itens in por_pe.items():
+        pior = max(
+            itens,
+            key=lambda i: (
+                _ORDEM_DO_STATUS.get(i.resultado.status, 0),
+                i.resultado.aproveitamento_maximo,
+            ),
+        )
+        rc = pior.resultado
+        espessuras = [i.resultado.t_p_min for i in itens if i.resultado.equilibrio_valido]
+        saida.append(
+            ResumoDoPe(
+                pe,
+                rc.status,
+                rc.situacao,
+                rc.aproveitamento_maximo,
+                pior.caso.nome.split(SEPARADOR_DO_PE, 1)[-1],
+                rc.governante.nome if rc.governante is not None else "",
+                max(espessuras) if espessuras else None,
+            )
+        )
+    return saida

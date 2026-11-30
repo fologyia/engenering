@@ -16,9 +16,11 @@ from components.robustez import secao_protegida
 from components.ui import cabecalho_pagina, configurar_pagina
 from components.verification_table import mostrar_verificacoes_por_status, texto_markdown
 from core import base_de_pilar as bp
+from core import load_combinations as comb
+from core import placa_base_pilares as pbp
 from core import soldas as sd
 from core.desenho_placa_base import figura_da_base
-from core.project_store import obter_projeto_ativo
+from core.project_store import CAMPO_GRAVACAO, obter_projeto_ativo
 from core.verificacao import csv_verificacoes
 
 configurar_pagina("Placas de base", ":material/anchor:")
@@ -172,27 +174,40 @@ def _trocar_casos(linhas: list[dict]) -> None:
     st.session_state[CASOS_REV] = st.session_state.get(CASOS_REV, 0) + 1
 
 
-def _trazer_do_modelo(perfil: str, linhas: list[dict]) -> None:
+#: O pé (nome das Reações nas bases) e o pilar de onde vieram as combinações da tabela.
+BASE_DO_MODELO = "pb_base_do_modelo"
+
+
+def _trazer_do_modelo(perfil: str, linhas: list[dict], nome: str = "") -> None:
     _trocar_casos(linhas)
+    st.session_state[BASE_DO_MODELO] = nome
+    st.session_state["pb_todos_pes"] = False  # um pé trazido: o teste volta a ser um a um
     if perfil in bp.perfis_do_pilar():  # o pilar do modelo, se for um I ou U do catálogo
         st.session_state["pb_perfil"] = perfil
 
 
-def _pilares_do_modelo() -> list:
-    """As combinações ELU na base de cada pilar de Esforços do modelo (vazio sem modelo)."""
+def _voltar_ao_exemplo() -> None:
+    _trocar_casos([dict(linha) for linha in EXEMPLO_CASOS])
+    st.session_state[BASE_DO_MODELO] = ""
+
+
+def _bases_do_modelo(estado: str = comb.ELU_NORMAL) -> list[pbp.BaseDoModelo]:
+    """Os pés do projeto ativo (o nome das Reações nas bases), o pilar e as combinações ELU de
+    cada um; guardados enquanto o projeto não for gravado de novo."""
     projeto = obter_projeto_ativo()
     if not projeto:
         return []
-    try:
-        from core import placa_base_pilares as pbp
-        from core import plano_de_cargas as pc
-        from core import tratamento_do_modelo as tm
+    chave = (projeto.get("id"), projeto.get(CAMPO_GRAVACAO), projeto.get("updated_at"), estado)
+    guardado = st.session_state.get("pb_bases_guardadas")
+    if guardado is not None and guardado[0] == chave:
+        return guardado[1]
+    bases = pbp.bases_do_projeto(projeto, estado)
+    st.session_state["pb_bases_guardadas"] = (chave, bases)
+    return bases
 
-        return pbp.combinacoes_dos_pilares(
-            tm.do_projeto(projeto).dados, pc.plano_do_projeto(projeto)
-        )
-    except (ArithmeticError, ValueError, KeyError, TypeError):
-        return []
+
+def _usar_perfil(perfil: str) -> None:
+    st.session_state["pb_perfil"] = perfil
 
 
 robot_ui.placa("pb_robot", _trazer_do_modelo)
@@ -702,20 +717,117 @@ with st.container(border=True), secao_protegida("4. Concreto e bloco"):
 
 with st.container(border=True), secao_protegida("5. Esforços de cálculo"):
     st.subheader("5. Esforços de cálculo (ELU)", help=AJUDA["sec_esforcos"])
-    varias = (
-        st.radio(
-            "Esforços",
-            ["uma", "varias"],
-            format_func={"uma": "Uma combinação", "varias": "Várias combinações (envoltória)"}.get,
-            horizontal=True,
-            key="pb_varias",
-            persist_state="session",
-            help=AJUDA["varias"],
-        )
-        == "varias"
+    todos_os_pes = st.toggle(
+        "Testar todos os pés da estrutura com esta mesma placa (placa padronizada)",
+        key="pb_todos_pes",
+        persist_state="session",
+        help=AJUDA["todos_pes"],
     )
+    bases_testadas: list[pbp.BaseDoModelo] = []
+    if todos_os_pes:
+        varias = True
+        estado_pes = st.selectbox(
+            "Combinações do modelo",
+            comb.COMBINACOES_ULTIMAS,
+            key="pb_estado_pes",
+            persist_state="session",
+            help=AJUDA["estado_pes"],
+        )
+        bases = _bases_do_modelo(estado_pes)
+        com_casos = [b for b in bases if b.casos]
+        if not bases:
+            st.warning(
+                "O projeto ativo não tem modelo com os pilares (Robot ou SolidWorks): sem os pés, "
+                "desmarque a opção e informe as combinações na tabela.",
+                icon=":material/warning:",
+            )
+            st.stop()
+        sem_casos = [b for b in bases if not b.casos]
+        if sem_casos:
+            st.info(
+                "Ficaram de fora: " + "; ".join(f"{b.nome} ({b.motivo})" for b in sem_casos) + ".",
+                icon=":material/info:",
+            )
+        if not com_casos:
+            st.warning("Nenhum pé tem as combinações na base do pilar.", icon=":material/warning:")
+            st.stop()
+        bases_testadas = [b for b in com_casos if b.perfil == perfil]
+        outros = sorted({b.perfil for b in com_casos} - {perfil})
+        if outros:
+            st.caption(
+                "A placa padronizada vale para os pilares de um mesmo perfil. Há pés com outro "
+                "perfil: "
+                + "; ".join(
+                    f"{p} ({', '.join(b.pe for b in com_casos if b.perfil == p)})" for p in outros
+                )
+                + "."
+            )
+            botoes_perfil = st.columns(min(len(outros), 4))
+            for k, outro in enumerate(outros):
+                botoes_perfil[k % len(botoes_perfil)].button(
+                    f"Testar os pés de {outro}",
+                    key=f"pb_usar_perfil_{k}",
+                    disabled=outro not in bp.perfis_do_pilar(),
+                    on_click=_usar_perfil,
+                    args=(outro,),
+                )
+        if not bases_testadas:
+            st.warning(
+                f"Nenhum pé tem pilar {perfil} (o perfil escolhido na seção 1): use um dos botões "
+                "acima.",
+                icon=":material/warning:",
+            )
+            st.stop()
+        st.markdown(
+            f"**{len(bases_testadas)} pé(s) com pilar {perfil}** — cada combinação leva o nome "
+            "do pé na frente, o mesmo de Reações nas bases:"
+        )
+        st.dataframe(
+            pd.DataFrame(
+                [
+                    {
+                        "Pé": b.pe,
+                        "Pilar": b.pilar or "—",
+                        "Perfil": b.perfil,
+                        "Combinações": len(b.casos),
+                        "N máx (kN)": max(c["n_sd_kN"] for c in b.casos),
+                        "N mín (kN)": min(c["n_sd_kN"] for c in b.casos),
+                    }
+                    for b in bases_testadas
+                ]
+            ),
+            hide_index=True,
+            width="stretch",
+            column_config={
+                "N máx (kN)": st.column_config.NumberColumn(format="%.1f"),
+                "N mín (kN)": st.column_config.NumberColumn(format="%.1f"),
+            },
+        )
+    else:
+        varias = (
+            st.radio(
+                "Esforços",
+                ["uma", "varias"],
+                format_func={
+                    "uma": "Uma combinação",
+                    "varias": "Várias combinações (envoltória)",
+                }.get,
+                horizontal=True,
+                key="pb_varias",
+                persist_state="session",
+                help=AJUDA["varias"],
+            )
+            == "varias"
+        )
     casos: tuple = ()
-    if varias:
+    if todos_os_pes:
+        casos = tuple(
+            bp.caso_de_dicionario(linha) for b in bases_testadas for linha in b.casos_com_o_pe()
+        )
+    elif varias:
+        nome_da_base = st.session_state.get(BASE_DO_MODELO) or ""
+        if nome_da_base:
+            st.caption(f":material/link: Combinações de **{nome_da_base}**.")
         chave_casos = f"pb_tabela_casos_{st.session_state.get(CASOS_REV, 0)}"
         st.data_editor(
             pd.DataFrame(
@@ -751,26 +863,29 @@ with st.container(border=True), secao_protegida("5. Esforços de cálculo"):
                 icon=":material/warning:",
             )
             st.stop()
-        pilares = _pilares_do_modelo()
+        bases = [b for b in _bases_do_modelo() if b.casos]
         botoes = st.columns([3, 2])
-        if pilares:
-            nomes_pilares = {p.pilar: p for p in pilares}
+        if bases:
+            nomes_bases = {b.pe: b for b in bases}
             escolhido = botoes[0].selectbox(
-                "Pilar do modelo (Esforços do modelo)",
-                list(nomes_pilares),
-                format_func=lambda nome: f"{nome} — {nomes_pilares[nome].perfil or 'sem perfil'}",
+                "Pé da estrutura (o nome de Reações nas bases)",
+                list(nomes_bases),
+                format_func=lambda pe: (
+                    f"{nomes_bases[pe].nome} — {nomes_bases[pe].perfil or 'sem perfil'}"
+                ),
                 key="pb_pilar_modelo",
                 help=AJUDA["pilar_modelo"],
             )
             botoes[1].button(
-                "Trazer as combinações deste pilar",
+                "Trazer as combinações deste pé",
                 icon=":material/download:",
                 key="pb_trazer_casos",
                 help=AJUDA["btn_trazer"],
                 on_click=_trazer_do_modelo,
                 args=(
-                    nomes_pilares[escolhido].perfil,
-                    nomes_pilares[escolhido].entradas_placa(),
+                    nomes_bases[escolhido].perfil,
+                    [dict(c) for c in nomes_bases[escolhido].casos],
+                    nomes_bases[escolhido].nome,
                 ),
             )  # fmt: skip
         botoes[-1].button(
@@ -778,8 +893,7 @@ with st.container(border=True), secao_protegida("5. Esforços de cálculo"):
             icon=":material/restart_alt:",
             key="pb_exemplo_casos",
             help=AJUDA["btn_exemplo_casos"],
-            on_click=_trocar_casos,
-            args=([dict(linha) for linha in EXEMPLO_CASOS],),
+            on_click=_voltar_ao_exemplo,
         )
     n_sd, m_sd, v_sd, m_sd_y = PADRAO.n_sd_kN, PADRAO.m_sd_kNm, PADRAO.v_sd_kN, 0.0
     vx = vy = None
@@ -1143,6 +1257,45 @@ if reprovadas:
         icon=":material/error:",
     )
 
+if todos_os_pes and resultado.envoltoria:
+    with st.container(border=True), secao_protegida("Pé a pé"):
+        st.subheader("Pé a pé", help=AJUDA["res_pe_a_pe"])
+        nomes_dos_pes = {b.pe: b for b in bases_testadas}
+        resumo = pbp.resumo_por_pe(resultado)
+        st.dataframe(
+            pd.DataFrame(
+                [
+                    {
+                        "Pé": r.pe,
+                        "Pilar": nomes_dos_pes[r.pe].pilar if r.pe in nomes_dos_pes else "—",
+                        "Situação": r.situacao,
+                        "Aproveitamento": r.aproveitamento,
+                        "Combinação que manda": r.combinacao,
+                        "Governa": r.governa,
+                        "t_p,min (mm)": r.t_p_min_mm,
+                    }
+                    for r in resumo
+                ]
+            ),
+            hide_index=True,
+            width="stretch",
+            column_config={
+                "Aproveitamento": st.column_config.NumberColumn(format="percent"),
+                "t_p,min (mm)": st.column_config.NumberColumn(format="%.1f"),
+            },
+        )
+        reprovados = [r.pe for r in resumo if r.status == "NÃO OK"]
+        if reprovados:
+            st.error(
+                "A mesma placa não passa em: " + ", ".join(reprovados) + ". A busca da base mais "
+                "leve, abaixo, procura a placa que passa em todos os pés.",
+                icon=":material/error:",
+            )
+        else:
+            st.success(
+                f"A mesma placa vale para os {len(resumo)} pés com pilar {perfil}.",
+                icon=":material/check_circle:",
+            )
 if resultado.envoltoria:
     with st.container(border=True), secao_protegida("Combinações"):
         st.subheader("Combinações", help=AJUDA["res_combinacoes"])
@@ -1346,11 +1499,22 @@ with st.container(border=True), secao_protegida("Memorial desta base"):
             "compressão e tração, maiores momentos e cortante, maior aproveitamento e a que "
             "governa cada verificação). Marcado, a lista inteira vai no Anexo A.",
         )
-    registro_base = robot_ui.registro(
-        "pb_robot",
-        bp.registro_base(resultado, combinacoes_completas=completas),
-        st.session_state[CASOS_TELA] if varias else None,
+    if todos_os_pes:
+        nomes_testados = [b.nome for b in bases_testadas]
+        contexto_base = {"pés_com_esta_placa": "; ".join(nomes_testados)}
+        sufixo_titulo = f" — {len(nomes_testados)} pés ({', '.join(b.pe for b in bases_testadas)})"
+    else:
+        nome_da_base = (st.session_state.get(BASE_DO_MODELO) or "") if varias else ""
+        contexto_base = {"pé": nome_da_base} if nome_da_base else {}
+        sufixo_titulo = f" — {nome_da_base}" if nome_da_base else ""
+    registro_base = bp.registro_base(
+        resultado, combinacoes_completas=completas, contexto=contexto_base
     )
+    if not todos_os_pes:  # a origem de "Trazer do modelo" (Robot), quando foi ela
+        registro_base = robot_ui.registro(
+            "pb_robot", registro_base, st.session_state[CASOS_TELA] if varias else None
+        )
+    registro_base["titulo"] = str(registro_base.get("titulo", "")) + sufixo_titulo
     botoes = st.columns(2)
     botoes[0].download_button(
         "Baixar o memorial (Word)",

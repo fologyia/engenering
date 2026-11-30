@@ -13,6 +13,7 @@ from core import aberturas_alma as ab
 from core import esforcos_modelo as em
 from core import load_combinations as comb
 from core import plano_de_cargas as pc
+from core import reacoes_nas_bases as rb
 from core import robot
 from core import robot_integracao as ri
 from core.project_store import obter_projeto_ativo
@@ -236,7 +237,7 @@ def emenda(chave: str, aplicar_casos: Callable[[list[dict[str, Any]], list[str]]
             st.rerun()
 
 
-def placa(chave: str, aplicar_casos: Callable[[str, list[dict[str, Any]]], None]) -> None:
+def placa(chave: str, aplicar_casos: Callable[[str, list[dict[str, Any]], str], None]) -> None:
     projeto = _projeto()
     if not projeto:
         return
@@ -317,8 +318,11 @@ def placa(chave: str, aplicar_casos: Callable[[str, list[dict[str, Any]]], None]
             tipos=("Reações",) if fonte_reacao else ("Esforços",),
         )
 
+        nome_do_pe = rb.nome_da_base(rb.Pe(rb.nome_do_pe_robot(no), None, barra, cfg.perfil))
+        st.caption(f"Pé: **{nome_do_pe}** (o mesmo nome em Reações nas bases).")
+
         def aplicar() -> None:
-            aplicar_casos(cfg.perfil, entradas)
+            aplicar_casos(cfg.perfil, entradas, nome_do_pe)
             st.session_state["pb_varias"] = "varias"
             _salvar_origem(chave, projeto, origem, entradas)
 

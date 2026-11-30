@@ -292,12 +292,28 @@ AJUDA: dict[str, str] = {
         "uma passa por todas as contas e, em cada verificação, vale a pior delas."
     ),
     "pilar_modelo": (
-        "Os pilares que a página Esforços do modelo conhece, com a base já identificada. As "
-        "combinações dele vêm já majoradas (ELU), do jeito que a placa precisa."
+        "Os pés da estrutura com o pilar que chega em cada um, pelo modelo do projeto (Robot ou "
+        "SolidWorks). O nome do pé é o mesmo da página Reações nas bases, para a placa e a "
+        "fundação falarem do mesmo pé. As combinações já vêm majoradas (ELU)."
     ),
     "btn_trazer": (
-        "Troca a tabela pelas combinações ELU do pé deste pilar, tiradas do modelo do SolidWorks "
-        "(as mesmas da seção de placas de base de Esforços do modelo)."
+        "Troca a tabela pelas combinações ELU deste pé, tiradas do modelo, e guarda o nome do pé "
+        "e do pilar: ele vai no título do memorial e do registro."
+    ),
+    "todos_pes": (
+        "Ligado: a mesma placa (perfil, chumbadores, espessura) é testada em todos os pés da "
+        "estrutura de uma vez. As combinações de todos os pés entram juntas, cada uma com o nome "
+        "do pé na frente (Nó 1 · ELU 1), e vale a pior. Assim a busca da base mais leve acha a "
+        "placa padronizada que passa em todos. Desligado: você testa um pé de cada vez."
+    ),
+    "estado_pes": (
+        "Quais combinações do modelo entram: as normais (ELU normal) ou as especiais e "
+        "excepcionais."
+    ),
+    "res_pe_a_pe": (
+        "Cada pé com a mesma placa: a situação, o aproveitamento, a combinação que manda nele, a "
+        "verificação que governa e a espessura que ele pede. O pé com o maior aproveitamento é o "
+        "que define a placa padronizada."
     ),
     "btn_exemplo_casos": "Volta a tabela para as três combinações de exemplo.",
     "lug_cjp": (

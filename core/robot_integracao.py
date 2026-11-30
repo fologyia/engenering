@@ -309,6 +309,63 @@ def placa_com_corte(vetor: Sequence[float], ponta: str, eixo_forte: str) -> dict
     }
 
 
+@dataclass(frozen=True)
+class PilarNaBase:
+    """Um pilar vertical do Robot e o nó de apoio na ponta de baixo dele."""
+
+    barra: str
+    no: int
+    ponta: str  # "0" ou "1": a ponta da barra que fica embaixo
+    perfil: str
+    eixo_forte: str
+
+
+def pilares_nas_bases(
+    modelo: Mapping[str, Any], dados: em.EsforcosDoModelo
+) -> dict[int, PilarNaBase]:
+    """Nó de apoio → pilar que chega nele (barra classificada como Pilar, vertical, com a ponta de
+    baixo no nó). Nó com dois pilares ou sem pilar fica de fora."""
+    apoiados = {int(n) for n in modelo.get("nos_apoiados", ())}
+    for caso in (modelo.get("reacoes") or {}).get("casos", {}).values():
+        apoiados.update(int(p[0]) for p in caso.get("nos", ()))
+    achados: dict[int, list[PilarNaBase]] = {}
+    for barra, cfg in dados.membros.items():
+        ficha = modelo["barras"].get(barra)
+        if cfg.tipo != "Pilar" or ficha is None:
+            continue
+        nos = ficha["nos"]
+        p1, p2 = (modelo["nos"][str(n)] for n in nos)
+        if abs(p1[2] - p2[2]) < 1e-9 or math.dist(p1[:2], p2[:2]) > 1e-7:
+            continue
+        ponta = "0" if p1[2] < p2[2] else "1"
+        no = int(nos[int(ponta)])
+        if no in apoiados:
+            achados.setdefault(no, []).append(
+                PilarNaBase(barra, no, ponta, cfg.perfil, cfg.eixo_forte)
+            )
+    return {no: lista[0] for no, lista in achados.items() if len(lista) == 1}
+
+
+def entradas_da_placa(
+    modelo: Mapping[str, Any],
+    dados: em.EsforcosDoModelo,
+    plano: pc.PlanoDeCargas,
+    pilar: PilarNaBase,
+    estado: str,
+) -> tuple[list[dict[str, Any]], list[Solicitacao]]:
+    """As combinações na face de baixo do pilar, já no sistema da placa (como "Trazer do modelo")."""
+    if pilar.eixo_forte not in (em.EIXO_M1, em.EIXO_M2):
+        raise robot.ImportacaoRobotInvalida(
+            f"Confirme o eixo forte da barra {pilar.barra} em Enviar do Robot."
+        )
+    solicitacoes = selecionar(modelo, dados, plano, pilar.barra, pilar.ponta, "", estado)
+    entradas = [
+        {"nome": s.combinacao, **placa_com_corte(s.vetor, pilar.ponta, pilar.eixo_forte)}
+        for s in solicitacoes
+    ]
+    return entradas, solicitacoes
+
+
 def fonte(
     projeto: Mapping[str, Any],
     *,
