@@ -15,6 +15,7 @@ from components.verification_table import mostrar_verificacoes_resumidas, texto_
 from core import bolted_connection as bc
 from core import cantoneiras as ct
 from core import ligacao_barra_parafusada as lbp
+from core import ligacao_chapa_de_cabeca as lcc
 from core import ligacao_contorno as lc
 from core import ligacoes as lg
 from core import ligacoes_soldadas as ls
@@ -58,6 +59,7 @@ PARTES = {PARAFUSADAS: "Ligações parafusadas", SOLDADAS: "Ligações soldadas"
 TIPOS_PARAFUSADOS = {
     lg.CHAPA_SIMPLES: "Chapa simples (viga–viga e viga–pilar)",
     lg.CANTONEIRA_DUPLA: "Dupla cantoneira (viga–viga e viga–pilar)",
+    lg.CHAPA_DE_CABECA: "Chapa de cabeça (viga W ou U)",
     lg.PERFIL_FRIO: "Perfil formado a frio (NBR 14762)",
     lg.BARRA_PARAFUSADA: "Barra parafusada na chapa de nó (contraventamento)",
 }
@@ -76,6 +78,7 @@ PERFIS_FRIOS = [
 PADRAO_CHAPA = lg.EntradaChapaSimples()
 PADRAO_CANT = lg.EntradaCantoneiraDupla()
 PADRAO_BARRA_PARAFUSADA = lbp.EntradaBarraParafusada()
+PADRAO_CABECA = lcc.EntradaChapaDeCabeca()
 PADRAO_FRIO = lg.EntradaPerfilFrio()
 PADRAO_SOLDA = lg.EntradaSolda()
 PADRAO_BARRA = ls.EntradaBarraSoldada()
@@ -1247,6 +1250,168 @@ elif tipo == lg.PERFIL_NO_CONTORNO:
         my_sd_kNm=float(my_k),
         t_sd_kNm=float(t_k),
         contato=bool(contato_k),
+    )
+elif tipo == lg.CHAPA_DE_CABECA:
+    CC = PADRAO_CABECA
+    with st.container(border=True), secao_protegida("1. A viga e o apoio"):
+        st.subheader("1. A viga e o apoio", help=AJUDA["sec_viga_cabeca"])
+        c = st.columns(4)
+        normas_cc = ["NBR8800_2024", "NBR8800_2008"]
+        norma_cc = c[0].selectbox(
+            "Norma", normas_cc, format_func=sd.NORMAS_ROTULOS.get, key="lig_cc_norma",
+            persist_state="session", help=AJUDA["norma"],
+        )  # fmt: skip
+        perfis_cc = lcc.perfis_de_viga()
+        perfil_cc = c[1].selectbox(
+            "Perfil da viga (W, I ou U)", perfis_cc, index=_indice(perfis_cc, CC.perfil),
+            key="lig_cc_perfil", persist_state="session", help=AJUDA["perfil_cabeca"],
+        )  # fmt: skip
+        acos_cc = list(bc.ACOS)
+        aco_viga_cc = c[2].selectbox(
+            "Aço da viga", acos_cc, index=_indice(acos_cc, CC.aco_viga), key="lig_cc_aco_viga",
+            persist_state="session", help=AJUDA["aco_viga"],
+        )  # fmt: skip
+        v_cc = c[3].number_input(
+            "Cortante V_Sd (kN)", 0.1, 5000.0, CC.v_sd_kN, 1.0, key="lig_cc_v",
+            persist_state="session", help=AJUDA["v_sd"],
+        )  # fmt: skip
+        c = st.columns(3)
+        apoios_cc = list(lcc.APOIOS)
+        apoio_cc = c[0].selectbox(
+            "Apoio", apoios_cc, format_func=lcc.APOIOS.get, index=_indice(apoios_cc, CC.apoio),
+            key="lig_cc_apoio", persist_state="session", help=AJUDA["apoio"],
+        )  # fmt: skip
+        t_apoio_cc = c[1].number_input(
+            "Espessura no apoio (mm)", 1.0, 100.0, CC.t_apoio_mm, 0.5, key="lig_cc_t_apoio",
+            persist_state="session", help=AJUDA["t_apoio_cabeca"],
+        )  # fmt: skip
+        aco_apoio_cc = c[2].selectbox(
+            "Aço do apoio", acos_cc, index=_indice(acos_cc, CC.aco_apoio),
+            key="lig_cc_aco_apoio", persist_state="session", help=AJUDA["aco_apoio"],
+        )  # fmt: skip
+    with st.container(border=True), secao_protegida("2. A chapa e a solda"):
+        st.subheader("2. A chapa e a solda", help=AJUDA["sec_chapa_cabeca"])
+        c = st.columns(3)
+        coberturas_cc = list(lcc.COBERTURAS)
+        cobertura_cc = c[0].selectbox(
+            "O que a chapa cobre", coberturas_cc, format_func=lcc.COBERTURAS.get,
+            key="lig_cc_cobertura", persist_state="session", help=AJUDA["cobertura_cabeca"],
+        )  # fmt: skip
+        if cobertura_cc == lcc.COBRE_SECAO:
+            extensao_cc = c[1].number_input(
+                "Sobra além de cada mesa (mm)", 0.0, 200.0, CC.extensao_mm, 5.0,
+                key="lig_cc_extensao", persist_state="session", help=AJUDA["extensao_cabeca"],
+            )  # fmt: skip
+            perna_mesa_cc = c[2].number_input(
+                "Perna do filete nas mesas (mm)", 3.0, 25.0, CC.perna_mesa_mm, 1.0,
+                key="lig_cc_perna_mesa", persist_state="session", help=AJUDA["perna_mesa_cabeca"],
+            )  # fmt: skip
+        else:
+            extensao_cc = _valor("lig_cc_extensao", CC.extensao_mm)
+            perna_mesa_cc = _valor("lig_cc_perna_mesa", CC.perna_mesa_mm)
+        c = st.columns(4)
+        t_cc = c[0].number_input(
+            "Espessura da chapa (mm)", 3.0, 50.0, CC.t_chapa_mm, 0.5, key="lig_cc_t",
+            persist_state="session", help=AJUDA["t_chapa_cabeca"],
+        )  # fmt: skip
+        aco_chapa_cc = c[1].selectbox(
+            "Aço da chapa", acos_cc, index=_indice(acos_cc, CC.aco_chapa),
+            key="lig_cc_aco_chapa", persist_state="session", help=AJUDA["aco_chapa"],
+        )  # fmt: skip
+        perna_cc = c[2].number_input(
+            "Perna do filete (mm)", 3.0, 25.0, CC.perna_solda_mm, 1.0, key="lig_cc_perna",
+            persist_state="session", help=AJUDA["perna_cabeca"],
+        )  # fmt: skip
+        eletrodos_cc = list(lg.ELETRODOS)
+        eletrodo_cc = c[3].selectbox(
+            "Eletrodo", eletrodos_cc, index=_indice(eletrodos_cc, CC.eletrodo),
+            key="lig_cc_eletrodo", persist_state="session", help=AJUDA["eletrodo"],
+        )  # fmt: skip
+    with st.container(border=True), secao_protegida("3. Os parafusos"):
+        st.subheader("3. Os parafusos", help=AJUDA["sec_parafusos_cabeca"])
+        c = st.columns(4)
+        designacoes_cc = list(bc.PARAFUSOS)
+        parafuso_cc = c[0].selectbox(
+            "Parafuso", designacoes_cc, index=_indice(designacoes_cc, CC.parafuso),
+            key="lig_cc_paraf", persist_state="session", help=AJUDA["parafuso"],
+        )  # fmt: skip
+        graus_cc = list(bc.GRAUS)
+        grau_cc = c[1].selectbox(
+            "Grau", graus_cc, index=_indice(graus_cc, CC.grau), key="lig_cc_grau",
+            persist_state="session", help=AJUDA["grau"],
+        )  # fmt: skip
+        rosca_cc = c[2].toggle(
+            "Rosca no plano de corte", value=CC.rosca_no_plano, key="lig_cc_rosca",
+            persist_state="session", help=AJUDA["rosca"],
+        )  # fmt: skip
+        broca_cc = c[3].toggle(
+            "Furo feito com broca", key="lig_cc_broca", persist_state="session",
+            help=AJUDA["furo_broca"],
+        )  # fmt: skip
+        viga_u = lcc.e_perfil_u(lcc.EntradaChapaDeCabeca(perfil=str(perfil_cc)))
+        if viga_u:
+            arranjos_cc = list(lcc.ARRANJOS_U)
+            arranjo_cc = st.selectbox(
+                "Arranjo dos parafusos na viga U", arranjos_cc, format_func=lcc.ARRANJOS_U.get,
+                key="lig_cc_arranjo", persist_state="session", help=AJUDA["arranjo_u_cabeca"],
+            )  # fmt: skip
+        else:
+            arranjo_cc = _valor("lig_cc_arranjo", CC.arranjo_u)
+        c = st.columns(5)
+        n_cc = c[0].number_input(
+            "Parafusos por linha", 1, 12, CC.n_por_linha, 1, key="lig_cc_n",
+            persist_state="session", help=AJUDA["n_por_linha_cabeca"],
+        )  # fmt: skip
+        passo_cc = c[1].number_input(
+            "Passo s (mm)", 10.0, 300.0, CC.passo_mm, 5.0, key="lig_cc_passo",
+            persist_state="session", help=AJUDA["passo"],
+        )  # fmt: skip
+        borda_v_cc = c[2].number_input(
+            "Borda vertical (mm)", 5.0, 200.0, CC.borda_vertical_mm, 1.0, key="lig_cc_bv",
+            persist_state="session", help=AJUDA["borda_vertical_cabeca"],
+        )  # fmt: skip
+        if viga_u:
+            distancia_cc = c[3].number_input(
+                "Da face da alma ao furo (mm)", 10.0, 200.0, CC.distancia_alma_mm, 1.0,
+                key="lig_cc_c", persist_state="session", help=AJUDA["distancia_alma_cabeca"],
+            )  # fmt: skip
+            gabarito_cc = _valor("lig_cc_g", CC.gabarito_mm)
+        else:
+            gabarito_cc = c[3].number_input(
+                "Gabarito g (mm)", 20.0, 400.0, CC.gabarito_mm, 5.0, key="lig_cc_g",
+                persist_state="session", help=AJUDA["gabarito_cabeca"],
+            )  # fmt: skip
+            distancia_cc = _valor("lig_cc_c", CC.distancia_alma_mm)
+        borda_h_cc = c[4].number_input(
+            "Borda lateral (mm)", 5.0, 200.0, CC.borda_horizontal_mm, 1.0, key="lig_cc_bh",
+            persist_state="session", help=AJUDA["borda_lateral_cabeca"],
+        )  # fmt: skip
+    entrada = lcc.EntradaChapaDeCabeca(
+        norma=str(norma_cc),
+        perfil=str(perfil_cc),
+        aco_viga=str(aco_viga_cc),
+        apoio=str(apoio_cc),
+        t_apoio_mm=float(t_apoio_cc),
+        aco_apoio=str(aco_apoio_cc),
+        t_chapa_mm=float(t_cc),
+        aco_chapa=str(aco_chapa_cc),
+        parafuso=str(parafuso_cc),
+        grau=str(grau_cc),
+        rosca_no_plano=bool(rosca_cc),
+        furo_com_broca=bool(broca_cc),
+        n_por_linha=int(n_cc),
+        passo_mm=float(passo_cc),
+        borda_vertical_mm=float(borda_v_cc),
+        gabarito_mm=float(gabarito_cc),  # type: ignore[arg-type]
+        borda_horizontal_mm=float(borda_h_cc),
+        perna_solda_mm=float(perna_cc),
+        eletrodo=str(eletrodo_cc),
+        v_sd_kN=float(v_cc),
+        cobertura=str(cobertura_cc),
+        extensao_mm=float(extensao_cc),  # type: ignore[arg-type]
+        perna_mesa_mm=float(perna_mesa_cc),  # type: ignore[arg-type]
+        arranjo_u=str(arranjo_cc),
+        distancia_alma_mm=float(distancia_cc),  # type: ignore[arg-type]
     )
 elif tipo == lg.BARRA_PARAFUSADA:
     BP = PADRAO_BARRA_PARAFUSADA

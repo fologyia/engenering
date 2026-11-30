@@ -2093,6 +2093,8 @@ PERFIL_NO_CONTORNO = "perfil_no_contorno"
 #: A barra (cantoneira ou chapa) parafusada na chapa de nó mora em
 #: :mod:`core.ligacao_barra_parafusada`.
 BARRA_PARAFUSADA = "barra_parafusada"
+#: A chapa de cabeça (viga W ou U) mora em :mod:`core.ligacao_chapa_de_cabeca`.
+CHAPA_DE_CABECA = "chapa_de_cabeca"
 #: As ligações cujo desenho pode girar (só o desenho: o cálculo não muda).
 TIPOS_QUE_GIRAM = (SOLDA, CHAPA_NO_APOIO, BARRA_SOLDADA)
 
@@ -2105,6 +2107,10 @@ _ENTRADAS: dict[str, type] = {
 
 
 def _classe_da_entrada(tipo: str) -> type:
+    if tipo == CHAPA_DE_CABECA:
+        from core import ligacao_chapa_de_cabeca as lcc
+
+        return lcc.EntradaChapaDeCabeca
     if tipo == BARRA_PARAFUSADA:
         from core import ligacao_barra_parafusada as lbp
 
@@ -2126,6 +2132,10 @@ def figura(r: ResultadoLigacao, giro_graus: float = 0.0) -> ImagemDiagrama:
         from core import ligacao_barra_parafusada as lbp
 
         return lbp.figura(r.entrada)
+    if r.tipo == CHAPA_DE_CABECA:
+        from core import ligacao_chapa_de_cabeca as lcc
+
+        return lcc.figura(r.entrada)
     if r.tipo == PERFIL_NO_CONTORNO:
         from core import ligacao_contorno as lc
 
@@ -2180,6 +2190,31 @@ def calcular_barra_parafusada(entrada: Any) -> ResultadoLigacao:
     )
 
 
+def calcular_chapa_de_cabeca(entrada: Any) -> ResultadoLigacao:
+    """A ligação flexível por chapa de cabeça (:mod:`core.ligacao_chapa_de_cabeca`)."""
+    from core import ligacao_chapa_de_cabeca as lcc
+
+    try:
+        verificacoes = lcc.calcular(entrada)
+    except lcc.LigacaoInvalida as erro:
+        raise LigacaoInvalida(str(erro)) from erro
+    apoio = lcc.APOIOS[entrada.apoio].split(" (")[0].lower()
+    avisos: list[str] = []
+    if lcc.e_perfil_u(entrada):
+        avisos.append(
+            "Viga U: a reação não passa pelo centro de cisalhamento do perfil; a torção da viga "
+            "fica com a verificação da viga (ou trave a ponta)."
+        )
+    return ResultadoLigacao(
+        CHAPA_DE_CABECA,
+        f"Ligação flexível por chapa de cabeça — {entrada.perfil} em {apoio}",
+        entrada,
+        tuple(verificacoes),
+        {"altura_chapa_mm": entrada.altura_mm, "largura_chapa_mm": entrada.largura_mm},
+        tuple(avisos),
+    )
+
+
 def calcular(entrada: Any) -> ResultadoLigacao:
     if isinstance(entrada, EntradaChapaSimples):
         return calcular_chapa_simples(entrada)
@@ -2195,6 +2230,8 @@ def calcular(entrada: Any) -> ResultadoLigacao:
         return lc.calcular(entrada)
     if type(entrada).__name__ == "EntradaBarraParafusada":
         return calcular_barra_parafusada(entrada)
+    if type(entrada).__name__ == "EntradaChapaDeCabeca":
+        return calcular_chapa_de_cabeca(entrada)
     from core import ligacoes_soldadas as ls
 
     return ls.calcular(entrada)
@@ -2204,6 +2241,15 @@ def calcular(entrada: Any) -> ResultadoLigacao:
 # Registro
 # =============================================================================================
 _METODO = {
+    CHAPA_DE_CABECA: (
+        "Ligação flexível (rotulada) por chapa de cabeça: a cortante passa da alma da viga (perfil "
+        "W, I ou U) à chapa pelos dois filetes ao longo da alma e da chapa ao apoio pelas duas "
+        "linhas de parafusos, cada parafuso com V/n. Parafusos ao corte e ao contato com "
+        "rasgamento na chapa e no apoio (6.3.3.2 e 6.3.3.3); chapa ao cisalhamento nas duas "
+        "seções pelos furos (6.5.5) e ao colapso por rasgamento (6.5.6); solda pela tabela das "
+        "soldas, metal-base da alma e da chapa junto à solda (6.5.5) e limites do filete (6.2.6); "
+        "disposições construtivas (6.3.9 a 6.3.12) e a faixa usual da ligação flexível."
+    ),
     BARRA_PARAFUSADA: (
         "Barra axial (cantoneira simples ou dupla, ou chapa) parafusada na chapa de nó por uma "
         "linha de parafusos na direção da força: corte dos parafusos (um plano na cantoneira "
@@ -2258,6 +2304,17 @@ _METODO = {
     ),
 }
 _PREMISSAS = {
+    CHAPA_DE_CABECA: [
+        "Ligação só com cortante (rotulada); a tração com alavanca e o momento são de outras "
+        "páginas (Projeto de parafusos, Ligação rígida).",
+        "Chapa centrada na alma, entre as mesas; a solda corre nos dois lados da alma, com o "
+        "comprimento efetivo igual à altura soldada menos duas pernas.",
+        "Força para baixo: o rasgamento no contato vai do furo de cima até o topo da chapa.",
+        "Apoio verificado só no contato dos parafusos; o apoio como um todo fica para o cálculo "
+        "dele.",
+        "Viga U: a torção pela reação fora do centro de cisalhamento fica com a verificação da "
+        "viga.",
+    ],
     BARRA_PARAFUSADA: [
         "Forças iguais em todos os parafusos da linha (ligação concêntrica pela linha de "
         "gabarito); a excentricidade do centro da cantoneira entra no C_t.",
@@ -2507,7 +2564,14 @@ def grupo_da_verificacao(v: Verificacao) -> str:
     if nome.startswith(("Solda", "Filete", "Penetração")):
         return GRUPO_SOLDA
     if nome.startswith(
-        ("Parafuso", "Rasgamento", "Esmagamento", "Pressão de contato", "Contato e rasgamento")
+        (
+            "Parafuso",
+            "Rasgamento",
+            "Esmagamento",
+            "Pressão de contato",
+            "Contato e rasgamento",
+            "Contato no apoio",
+        )
     ):
         return GRUPO_PARAFUSOS
     if nome.startswith(("Alma da viga", "Alma recortada")):

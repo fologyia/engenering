@@ -8,8 +8,9 @@ AJUDA: dict[str, str] = {
     ),
     "tipo_parafusada": (
         "Qual ligação parafusada calcular: a chapa simples ou a dupla cantoneira que liga uma "
-        "viga em outra viga ou num pilar (NBR 8800), a barra do contraventamento parafusada na "
-        "chapa de nó (NBR 8800), ou a ligação de um perfil dobrado de chapa fina (NBR 14762)."
+        "viga em outra viga ou num pilar (NBR 8800), a chapa de cabeça na ponta de uma viga W "
+        "ou U, a barra do contraventamento parafusada na chapa de nó (NBR 8800), ou a ligação "
+        "de um perfil dobrado de chapa fina (NBR 14762)."
     ),
     "tipo_soldada": (
         "Qual ligação soldada calcular: um grupo de filetes no plano, a barra (cantoneira ou tala) "
@@ -483,5 +484,66 @@ AJUDA: dict[str, str] = {
     "sec_esforcos_parafusada": (
         "As forças de cálculo na barra. A ligação é verificada para a maior delas, com o mínimo de "
         "45 kN quando ligado; com compressão, a chapa de nó também é verificada à flambagem."
+    ),
+    "sec_viga_cabeca": (
+        "A viga que chega (perfil W, I ou U) com a cortante de cálculo, e onde ela apoia: a alma "
+        "de outra viga, a mesa ou a alma de um pilar."
+    ),
+    "perfil_cabeca": (
+        "O perfil da viga apoiada. No U, a reação não passa pelo centro de cisalhamento e a "
+        "torção da viga fica com a verificação da viga."
+    ),
+    "t_apoio_cabeca": (
+        "A espessura da parte do apoio onde os parafusos passam (alma da viga principal, mesa ou "
+        "alma do pilar), em mm: entra no contato dos parafusos."
+    ),
+    "sec_chapa_cabeca": (
+        "A chapa de cabeça soldada na ponta da viga, com filetes nos dois lados da alma. A altura "
+        "e a largura saem da disposição dos parafusos."
+    ),
+    "t_chapa_cabeca": (
+        "A espessura da chapa, em mm. Chapa fina (até uns 10 mm) deixa a ligação girar como "
+        "rotulada."
+    ),
+    "perna_cabeca": (
+        "A perna dos filetes que ligam a alma da viga à chapa, em mm (um de cada lado da alma)."
+    ),
+    "sec_parafusos_cabeca": (
+        "Duas linhas verticais de parafusos, uma de cada lado da alma, ligando a chapa ao apoio."
+    ),
+    "n_por_linha_cabeca": "Quantos parafusos em cada uma das duas linhas verticais.",
+    "borda_vertical_cabeca": (
+        "Distância do centro do parafuso de cima até o topo da chapa (e do de baixo até a base), "
+        "em mm."
+    ),
+    "gabarito_cabeca": (
+        "Distância entre as duas linhas de parafusos, em mm. Gabarito largo (a partir de uns 90 "
+        "mm) deixa a chapa deformar e a ligação girar; também dá espaço para a chave junto à alma."
+    ),
+    "borda_lateral_cabeca": (
+        "Distância do centro do parafuso até a borda lateral da chapa, em mm."
+    ),
+    "cobertura_cabeca": (
+        "Só a alma: a chapa curta, entre as mesas, soldada só na alma — a ligação flexível "
+        "(rotulada). Alma e mesas: a chapa na altura toda da viga, soldada também nas mesas — ela "
+        "trava a rotação da ponta e a ligação passa momento ao apoio."
+    ),
+    "extensao_cabeca": (
+        "Quanto a chapa passa além de cada mesa, em mm (zero: a chapa termina rente às mesas)."
+    ),
+    "perna_mesa_cabeca": (
+        "A perna dos filetes que ligam as mesas à chapa, em mm (nas duas faces de cada mesa)."
+    ),
+    "arranjo_u_cabeca": (
+        "Na viga U: dois lados da alma = 4 parafusos, uma linha por fora e uma por dentro do U, à "
+        "mesma distância da alma (a força fica no eixo da alma). Dentro do U = 2 parafusos numa "
+        "linha só, entre a alma e a ponta das mesas; a chapa passa das costas da alma só o "
+        "assento da solda de fora e o "
+        "programa soma o momento da distância entre a alma e os parafusos."
+    ),
+    "distancia_alma_cabeca": (
+        "Da face da alma ao centro do furo, em mm. Deixe espaço para a solda e para a chave (pelo "
+        "menos o diâmetro do parafuso além da perna) e, por dentro do U, para o parafuso caber "
+        "antes da ponta das mesas."
     ),
 }
