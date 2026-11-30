@@ -42,8 +42,13 @@ def _distintos(valores: list[float], tolerancia: float) -> list[float]:
     return saida
 
 
-def figura_das_reacoes(r: rb.ReacoesNasBases, caso: str) -> ImagemDiagrama | None:
-    """A planta com as reações do ``caso``; ``None`` quando nenhum pé tem posição."""
+def figura_das_reacoes(
+    r: rb.ReacoesNasBases, caso: str, nome_do_caso: str = ""
+) -> ImagemDiagrama | None:
+    """A planta com as reações do ``caso``; ``None`` quando nenhum pé tem posição.
+    ``nome_do_caso`` é o que aparece no título (o código do Robot com o nome, por exemplo)."""
+    programa = "Autodesk Robot" if r.casos_robot else "SolidWorks"
+    rotulo_do_caso = nome_do_caso or caso
     pes = [
         (pe, rb.nos_eixos(pe.ponto, r.eixo_vertical, rb.EIXOS_FUNDACAO))
         for pe in r.pes
@@ -145,17 +150,17 @@ def figura_das_reacoes(r: rb.ReacoesNasBases, caso: str) -> ImagemDiagrama | Non
         ("seta", _HORIZONTAL, "H: força horizontal na fundação"),
         ("eixo", _EIXO, "Linhas de eixo dos pés"),
         ("", dg.COR_TEXTO, ""),
-        ("", dg.COR_TEXTO, f"Caso: {caso}"),
+        ("", dg.COR_TEXTO, f"Caso: {rotulo_do_caso}"),
         ("", dg.COR_COTA, "Valores característicos, sem combinar:"),
         ("", dg.COR_COTA, "N e H em kN; M (horizontal) em kN·m."),
         ("", dg.COR_COTA, "AÇÃO da estrutura na fundação (a reação"),
-        ("", dg.COR_COTA, "do apoio no SolidWorks é o contrário)."),
+        ("", dg.COR_COTA, f"do apoio no {programa} é o contrário)."),
         ("", dg.COR_COTA, "No canto, Z sai da tela: para cima."),
     ]
     if not vetores:
         itens.append(("", dg.COR_COTA, "Este caso não tem valor em nenhum pé."))
     dg.legenda(dr, 680 * ESC, 110 * ESC, itens)
-    titulo = f"Ação da estrutura na fundação — {caso}"
+    titulo = f"Ação da estrutura na fundação — {rotulo_do_caso}"
     dr.text((18 * ESC, 14 * ESC), titulo, fill=dg.COR_TEXTO, font=_fonte(16 * ESC))
     dr.text(
         (18 * ESC, 38 * ESC),
@@ -165,7 +170,8 @@ def figura_das_reacoes(r: rb.ReacoesNasBases, caso: str) -> ImagemDiagrama | Non
         font=_fonte(11 * ESC),
     )
     legenda = (
-        f"Planta dos pés com a ação da estrutura na fundação no caso {caso} (característica, sem "
+        f"Planta dos pés com a ação da estrutura na fundação no caso {rotulo_do_caso} "
+        "(característica, sem "
         "combinar; a reação do apoio é a mesma com o sinal trocado)."
     )
     return figura_final(imagem, titulo, legenda)

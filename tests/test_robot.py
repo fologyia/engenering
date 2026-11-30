@@ -256,6 +256,47 @@ def test_paginas_exibem_modelo_robot_ativo(banco_com_projeto):
     assert any("Pé" in d.value.columns for d in fundacoes.dataframe)
 
 
+def test_reacoes_nas_bases_do_robot_tem_figuras_e_orientacoes(banco_com_projeto):
+    """Com o Robot ativo, a página segue o roteiro da do SolidWorks: o que vai, o padrão de eixos,
+    ação e reação, a planta de cada caso, o modelo 3D com os pés e o Excel com a aba Desenhos."""
+    from core import desenho_eixos_fundacao as de
+    from core.desenho_reacoes import figura_das_reacoes
+
+    projeto = obter_projeto_ativo()
+    modelo = _modelo()
+    salvar_projeto({**projeto, robot.CAMPO: modelo, robot.CAMPO_ORIGEM: robot.ROBOT}, motivo="R")
+    pagina = abrir("app_pages/reacoes_nas_bases.py")
+    assert not pagina.exception
+    titulos = [h.value for h in pagina.subheader]
+    assert "O que vai para o engenheiro civil" in titulos
+    assert "Padrão de eixos" in titulos
+    assert "Reações de cada pé, caso a caso" in titulos
+    assert {t.label for t in pagina.tabs} >= {
+        ":material/south: Ação na fundação",
+        ":material/north: Reação no apoio",
+    }
+    assert pagina.selectbox(key=f"rb_robot_caso_desenho_{projeto['id']}").options
+    assert {e.label for e in pagina.expander} >= {
+        "Onde fica cada pé (modelo 3D)",
+        "Plano de bases e força vertical em cada pé (as do memorial)",
+        "Locação dos pés e natureza de cada caso",
+    }
+    assert any(b.label.startswith("Baixar o Excel") for b in pagina.get("download_button"))
+
+    reacoes = rb.montar_do_robot(modelo)
+    eixos = de.figura_dos_eixos("Z", programa="Autodesk Robot")
+    projeto_3d = de.figura_do_projeto_robot(modelo, reacoes)
+    planta = figura_das_reacoes(reacoes, "1", "1 · PP")
+    assert eixos.png and projeto_3d is not None and projeto_3d.png
+    assert planta is not None and planta.titulo.endswith("1 · PP")
+    assert "Robot" in rb.convencao(reacoes, rb.EIXOS_FUNDACAO)
+    livro = load_workbook(
+        BytesIO(rb.xlsx(reacoes, figuras=[("Padrão de eixos", de.png_para_o_excel(eixos))]))
+    )
+    assert "Desenhos" in livro.sheetnames
+    assert livro["Desenhos"]._images
+
+
 def test_cadastro_guiado_importa_registra_e_leva_ao_memorial(banco_com_projeto):
     projeto = obter_projeto_ativo()
     secao = f"jornada_secao_{projeto['id']}"

@@ -163,11 +163,14 @@ def _arco_de_momento(
     return ponto(math.radians(75))
 
 
-def figura_dos_eixos(eixo_vertical: str = "Y", eixos: str = rb.EIXOS_FUNDACAO) -> ImagemDiagrama:
+def figura_dos_eixos(
+    eixo_vertical: str = "Y", eixos: str = rb.EIXOS_FUNDACAO, *, programa: str = "SolidWorks"
+) -> ImagemDiagrama:
     """A figura padrão das reações nas bases: um sistema de eixos só (X e Y na planta, Z para
     cima) com os sentidos positivos das forças e dos momentos da tabela, desenhados no pé de um
     pilar, e a planta como ela aparece nos desenhos. Serve para ler a tabela, a planta de cada
-    caso, o modelo 3D e o Excel. ``eixos`` fica por compatibilidade com registros antigos."""
+    caso, o modelo 3D e o Excel. ``programa`` é de onde vêm as reações (SolidWorks ou Autodesk
+    Robot). ``eixos`` fica por compatibilidade com registros antigos."""
     del eixos
     imagem = Image.new("RGB", (_LARGURA_PX * ESC, _ALTURA_PX * ESC), "#ffffff")
     d = ImageDraw.Draw(imagem)
@@ -259,10 +262,17 @@ def figura_dos_eixos(eixo_vertical: str = "Y", eixos: str = rb.EIXOS_FUNDACAO) -
         ("Mz = torção no pé.", dg.COR_TEXTO),
         ("", dg.COR_TEXTO),
         ("Aba “Reação no apoio” = o que o", _COR_REACAO),
-        ("SolidWorks mostra: mesmo valor,", _COR_REACAO),
+        (f"{programa} mostra: mesmo valor,", _COR_REACAO),
         ("sinal trocado (R = −F).", _COR_REACAO),
     ]
-    if eixo_vertical == "Y":
+    if programa != "SolidWorks":
+        regras += [
+            ("", dg.COR_TEXTO),
+            (f"No {programa} (Z para cima):", _COR_SW),
+            ("X, Y e Z = os eixos globais", _COR_SW),
+            (f"do {programa}, sem troca.", _COR_SW),
+        ]
+    elif eixo_vertical == "Y":
         regras += [
             ("", dg.COR_TEXTO),
             ("No SolidWorks (Y para cima):", _COR_SW),
@@ -348,6 +358,58 @@ def figura_do_projeto(
     desenho = c3.projetar(cena, azimute=azimute, elevacao=elevacao, rotulos_maximos=40)
     imagem = Image.open(BytesIO(cena_3d_png.png_da_cena(desenho))).convert("RGB")
     return figura_final(imagem, "O projeto e os pés", legenda_do_projeto(r))
+
+
+def figura_do_projeto_robot(modelo: Any, r: rb.ReacoesNasBases) -> ImagemDiagrama | None:
+    """O modelo do Robot em 3D (isométrica, perfis de verdade) com o nome de cada pé e o triedro
+    dos eixos globais; ``None`` sem nós e barras ou sem a posição dos pés."""
+    cena = cena_do_projeto_robot(modelo, r)
+    if cena is None:
+        return None
+    from io import BytesIO
+
+    from core import cena_3d as c3
+    from core import cena_3d_png
+
+    azimute, elevacao = c3.VISTAS[c3.VISTA_ISOMETRICA]
+    desenho = c3.projetar(cena, azimute=azimute, elevacao=elevacao, rotulos_maximos=40)
+    if desenho.vazio:
+        return None
+    imagem = Image.open(BytesIO(cena_3d_png.png_da_cena(desenho))).convert("RGB")
+    return figura_final(imagem, "O projeto e os pés", legenda_do_projeto(r))
+
+
+def cena_do_projeto_robot(modelo: Any, r: rb.ReacoesNasBases) -> Any:
+    """A cena 3D do modelo do Robot com o rótulo de cada pé (a da página e a do memorial)."""
+    from core import cena_3d as c3
+    from core import figuras_do_modelo as fm
+
+    est = fm.da_estrutura_do_robot(modelo)
+    pes = [pe for pe in r.pes if pe.ponto is not None]
+    if est is None or not pes:
+        return None
+    vinculos = {no: v for no, _, v in est.apoios}
+    tipos = {"engastado": c3.APOIO_ENGASTE, "rotulado": c3.APOIO_ARTICULADO}
+    return c3.Cena(
+        barras=tuple(
+            fm._barra_da_cena(b, cor=est.cores.get(b.secao, fm.COR_DO_MODELO), perfil_real=True)
+            for b in est.barras
+        ),
+        apoios=tuple(
+            c3.ApoioCena(
+                pe.ponto,  # type: ignore[arg-type]
+                tipos.get(vinculos.get(pe.apoio, ""), c3.APOIO_DESCONHECIDO),
+                "",
+                "apoio",
+            )
+            for pe in pes
+        ),
+        textos=tuple(c3.TextoCena(pe.ponto, pe.rotulo, _COR_FUND) for pe in pes),  # type: ignore[arg-type]
+        titulo="O projeto e os pés",
+        subtitulo=f"{modelo.get('nome') or 'modelo do Robot'} · {len(pes)} pés · eixos globais "
+        "do Robot (X e Y na planta, Z para cima)",
+        eixo_vertical_do_modelo="Z",
+    )
 
 
 def png_para_o_excel(figura: ImagemDiagrama, largura_px: int = 1100) -> bytes:

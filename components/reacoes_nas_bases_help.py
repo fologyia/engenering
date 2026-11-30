@@ -74,3 +74,35 @@ AJUDA: dict[str, str] = {
         "como PRELIMINAR."
     ),
 }
+
+
+#: O que muda quando as reações vêm do Autodesk Robot.
+AJUDA_ROBOT: dict[str, str] = {
+    "res_pes": (
+        "Os pés da estrutura: cada nó de apoio do modelo do Robot (Nó 1, Nó 4…), com o pilar que "
+        "chega nele. A locação está na tabela e no Excel."
+    ),
+    "res_casos": (
+        "Os casos simples do Robot (PP, SC, ventos…), sem as combinações. Cada um sai separado, "
+        "para o engenheiro civil combinar."
+    ),
+    "res_valores": (
+        "Quantos valores (pé × caso) vieram da tabela Reações do Robot. É a reação global de cada "
+        "nó apoiado, calculada pelo próprio Robot."
+    ),
+    "res_sem_analise": (
+        "Casos simples cujo tipo de análise (estática linear ou de 2ª ordem) ainda não foi "
+        "confirmado em Enviar do Robot. Enquanto houver algum, ele fica de fora e o Excel sai "
+        "como PRELIMINAR."
+    ),
+    "sec_eixos": (
+        "Um sistema de eixos só para a página inteira: X e Y na planta, Z para cima — os eixos "
+        "globais do Robot, sem troca nenhuma. A figura mostra, no pé de um pilar, o sentido "
+        "positivo de cada força (Fx, Fy, Fz) e de cada momento (Mx, My, Mz, pela regra da mão "
+        "direita) da tabela; um valor negativo é o sentido contrário."
+    ),
+    "tab_reacao": (
+        "A força e o momento que o apoio faz na estrutura: é o que o Robot mostra na tabela "
+        "Reações. É a ação com o sinal trocado — os mesmos números, ao contrário."
+    ),
+}

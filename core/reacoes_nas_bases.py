@@ -893,7 +893,11 @@ def convencao(r: ReacoesNasBases, eixos: str) -> str:
         " X é o X do SolidWorks, Y é o −Z do SolidWorks e Z é o Y do SolidWorks (no modelo, Y para "
         "cima) — a vista Superior do SolidWorks com o Y da planta para cima."
         if r.eixo_vertical == "Y"
-        else " Os eixos são os do modelo (Z para cima)."
+        else (
+            " Os eixos são os globais do Autodesk Robot (Z para cima), sem troca."
+            if r.casos_robot
+            else " Os eixos são os do modelo (Z para cima)."
+        )
     )
     return (
         "Eixos da fundação: X e Y na planta, Z para cima." + troca + " Força e momento que a "

@@ -981,50 +981,251 @@ def _deslocamentos(
 
 
 def mostrar_fundacoes(projeto: Mapping[str, Any]) -> None:
+    """Reações nas bases com o Robot ativo: o mesmo roteiro da página do SolidWorks — o que vai
+    para o engenheiro civil, o padrão de eixos, as reações (ação e reação), a planta de cada caso,
+    o modelo 3D com os pés, o Excel com a aba Desenhos e o registro no projeto."""
+    from components.figuras import mostrar_figura
+    from components.figuras_do_modelo_ui import _bases, _chave
+    from components.reacoes_nas_bases_help import AJUDA, AJUDA_ROBOT
+    from core import cena_3d as c3
+    from core import desenho_eixos_fundacao as de
+    from core.desenho_reacoes import figura_das_reacoes
+
     modelo = robot.modelo_do_projeto(projeto)
     plano = pc.plano_do_projeto(projeto)
     reacoes = rb.montar_do_robot(modelo)
-    st.subheader(f"{modelo['nome']} · revisão {modelo['revisao']}")
-    st.caption(rb.convencao(reacoes, rb.EIXOS_FUNDACAO))
-    for aviso in reacoes.faltam:
-        st.warning(aviso)
+    eixos = rb.EIXOS_FUNDACAO
+    casos_robot = modelo.get("casos") or {}
+
+    def nome_do_caso(codigo: str) -> str:
+        caso = casos_robot.get(codigo) or {}
+        partes = [str(caso.get("legenda") or "").strip(), str(caso.get("nome") or "").strip()]
+        nome = " – ".join(dict.fromkeys(p for p in partes if p))
+        return f"{codigo} · {nome}" if nome else str(codigo)
+
+    # ======================================================== o que vai
+    with st.container(border=True):
+        st.subheader("O que vai para o engenheiro civil", help=AJUDA["sec_resumo"])
+        st.caption(f"Modelo do Autodesk Robot: **{modelo['nome']}** · revisão {modelo['revisao']}")
+        sem_analise = sum(1 for t in reacoes.faltam if "tipo de análise" in t)
+        colunas = st.columns(4)
+        colunas[0].metric("Pés", len(reacoes.pes), help=AJUDA_ROBOT["res_pes"])
+        colunas[1].metric("Casos", len(reacoes.casos), help=AJUDA_ROBOT["res_casos"])
+        colunas[2].metric(
+            "Valores (pé × caso)", len(reacoes.acoes), help=AJUDA_ROBOT["res_valores"]
+        )
+        colunas[3].metric(
+            "Casos sem análise confirmada", sem_analise, help=AJUDA_ROBOT["res_sem_analise"]
+        )
+        st.caption(rb.NOTA_COMBINACOES)
+        if reacoes.faltam:
+            st.error(
+                "**Antes de mandar ao engenheiro civil, corrija** — estes problemas mudam as "
+                "reações (o Excel sai marcado como PRELIMINAR):\n\n"
+                + "\n".join(f"- {t}" for t in reacoes.faltam)
+                + "\n\nO tipo de análise de cada caso e a tabela Reações ficam em Enviar do Robot.",
+                icon=":material/error:",
+            )
+            st.page_link(
+                "app_pages/enviar_do_robot.py",
+                label="Enviar do Robot",
+                icon=":material/publish:",
+            )
+        elif reacoes.acoes:
+            st.success(
+                "Nada pendente que mude as reações: todos os casos simples têm a análise "
+                "confirmada e a reação de todos os nós de apoio.",
+                icon=":material/verified:",
+            )
+        for texto in reacoes.avisos:
+            st.info(texto, icon=":material/info:")
     if not reacoes.acoes:
         st.info(
-            "Importe as reações e confirme o tipo de análise dos casos simples em Enviar do Robot."
+            "Importe as reações e confirme o tipo de análise dos casos simples em Enviar do Robot.",
+            icon=":material/upload_file:",
+        )
+        st.page_link(
+            "app_pages/enviar_do_robot.py", label="Enviar do Robot", icon=":material/publish:"
         )
         return
-    st.dataframe(
-        pd.DataFrame(rb.linhas(reacoes, plano), columns=rb.colunas(reacoes)), hide_index=True
-    )
-    with st.expander("Locação dos apoios e identificação dos casos"):
-        st.dataframe(
-            pd.DataFrame(rb.linhas_da_locacao(reacoes), columns=rb.COLUNAS_LOCACAO), hide_index=True
+
+    # ======================================================== eixos e projeto
+    figura_eixos = de.figura_dos_eixos("Z", programa="Autodesk Robot")
+    try:
+        figura_projeto = de.figura_do_projeto_robot(modelo, reacoes)
+    except (ArithmeticError, ValueError, KeyError, TypeError):
+        figura_projeto = None
+
+    def _figuras_do_excel() -> list[tuple[str, bytes]]:
+        figuras = [("Padrão de eixos", de.png_para_o_excel(figura_eixos))]
+        if figura_projeto is not None:
+            figuras.append(("O projeto e os pés", de.png_para_o_excel(figura_projeto)))
+        for png, legenda in _bases(_chave(modelo), modelo):
+            figuras.append((legenda.split(":")[0] or "Plano de bases", png))
+        for caso in reacoes.casos:
+            planta = figura_das_reacoes(reacoes, caso, nome_do_caso(caso))
+            if planta is not None and planta.png:
+                figuras.append(
+                    (
+                        f"Ação da estrutura na fundação — {nome_do_caso(caso)}",
+                        de.png_para_o_excel(planta),
+                    )
+                )
+        return [(titulo, png) for titulo, png in figuras if png]
+
+    with st.container(border=True):
+        st.subheader("Padrão de eixos", help=AJUDA_ROBOT["sec_eixos"])
+        st.caption(
+            "A referência para ler tudo nesta página: a tabela, a planta de cada caso, o modelo "
+            "3D e o Excel usam estes mesmos eixos — os globais do Robot, sem troca (vai junto no "
+            "Excel, aba Desenhos)."
         )
-        st.dataframe(
-            pd.DataFrame(rb.linhas_dos_casos(reacoes, plano), columns=rb.COLUNAS_CASOS),
-            hide_index=True,
+        mostrar_figura(figura_eixos)
+        st.download_button(
+            "Baixar o padrão de eixos (PNG)",
+            data=figura_eixos.png,
+            file_name="padrao_de_eixos.png",
+            mime="image/png",
+            icon=":material/download:",
+            key="rb_robot_png_eixos",
+            help=AJUDA["btn_png_eixos"],
+            disabled=not figura_eixos.png,
         )
-    st.download_button(
-        "Baixar quadro de fundações (Excel)" + (" · preliminar" if reacoes.faltam else ""),
-        data=lambda: rb.xlsx(
-            reacoes,
-            plano,
-            projeto=str(projeto["nome"]),
-            responsavel=str(projeto.get("responsavel", "")),
-        ),
-        file_name=rb.nome_do_arquivo(str(projeto["codigo"])),
-        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    )
-    botao_registrar_calculo(
-        ri.registrar(
-            rb.registro_das_reacoes(reacoes, plano),
-            ri.fonte(
-                projeto,
-                finalidade="apoios",
-                origem="Casos simples do Robot",
-                tipos=("Reações",),
+
+    # ======================================================== as reações
+    with st.container(border=True):
+        st.subheader("Reações de cada pé, caso a caso", help=AJUDA["sec_reacoes"])
+        st.caption(rb.convencao(reacoes, eixos) + " Os sentidos estão na figura Padrão de eixos.")
+        tabela = rb.linhas(reacoes, plano, eixos)
+        titulo_reacao, texto_reacao = rb.descricao_da_reacao(reacoes)
+        aba_acao, aba_reacao = st.tabs(
+            [":material/south: Ação na fundação", ":material/north: Reação no apoio"]
+        )
+        with aba_acao:
+            st.markdown(f"**{rb.GRUPO_ACAO}**", help=AJUDA["tab_acao"])
+            st.caption(rb.EXPLICA_ACAO)
+            cabecalho = rb.colunas(reacoes, eixos)
+            st.dataframe(
+                pd.DataFrame(tabela, columns=cabecalho),
+                hide_index=True,
+                width="stretch",
+                column_config={
+                    c: st.column_config.NumberColumn(format="%.3f") for c in cabecalho if "(kN" in c
+                },
+            )
+        with aba_reacao:
+            st.markdown(f"**{titulo_reacao}**", help=AJUDA_ROBOT["tab_reacao"])
+            st.caption(texto_reacao)
+            cabecalho_r = rb.colunas_da_reacao(reacoes, eixos)
+            st.dataframe(
+                pd.DataFrame(rb.linhas_da_reacao(reacoes, plano, eixos), columns=cabecalho_r),
+                hide_index=True,
+                width="stretch",
+                column_config={
+                    c: st.column_config.NumberColumn(format="%.3f")
+                    for c in cabecalho_r
+                    if "(kN" in c
+                },
+            )
+        st.markdown("**O maior de cada pé** (ação na fundação, característica, entre os casos)")
+        st.dataframe(
+            pd.DataFrame(rb.linhas_do_resumo(reacoes), columns=rb.COLUNAS_RESUMO).replace(
+                "—", None
             ),
-        ),
-        key=f"robot_registrar_fundacoes_{projeto['id']}",
-        identificar_peca=False,
-    )
+            hide_index=True,
+            width="stretch",
+        )
+        if reacoes.casos and any(pe.ponto is not None for pe in reacoes.pes):
+            caso_desenho = st.selectbox(
+                "Caso no desenho",
+                list(reacoes.casos),
+                format_func=nome_do_caso,
+                key=f"rb_robot_caso_desenho_{projeto['id']}",
+                help=AJUDA["caso_desenho"],
+            )
+            desenho = figura_das_reacoes(reacoes, caso_desenho, nome_do_caso(caso_desenho))
+            if desenho is not None:
+                mostrar_figura(desenho)
+        with st.expander("Onde fica cada pé (modelo 3D)"):
+            if figura_projeto is None:
+                st.info(
+                    "Sem os nós e as barras do modelo (ou sem a posição dos pés) não há desenho "
+                    "do projeto: envie as tabelas Nós e Barras em Enviar do Robot.",
+                    icon=":material/account_tree:",
+                )
+            else:
+                mostrar_figura(figura_projeto)
+                st.download_button(
+                    "Baixar o desenho do projeto (PNG)",
+                    data=figura_projeto.png,
+                    file_name="projeto_e_os_pes.png",
+                    mime="image/png",
+                    icon=":material/download:",
+                    key="rb_robot_png_projeto",
+                    help=AJUDA["btn_png_projeto"],
+                    disabled=not figura_projeto.png,
+                )
+        with st.expander("Plano de bases e força vertical em cada pé (as do memorial)"):
+            bases = _bases(_chave(modelo), modelo)
+            if not bases:
+                st.caption("Sem figura: o modelo não trouxe nós e barras.")
+            for png, legenda in bases:
+                mostrar_figura(png, legenda or None)
+        with st.expander("Locação dos pés e natureza de cada caso"):
+            st.dataframe(
+                pd.DataFrame(rb.linhas_da_locacao(reacoes, eixos), columns=rb.COLUNAS_LOCACAO),
+                hide_index=True,
+                width="stretch",
+            )
+            st.dataframe(
+                pd.DataFrame(rb.linhas_dos_casos(reacoes, plano), columns=rb.COLUNAS_CASOS),
+                hide_index=True,
+                width="stretch",
+            )
+
+        def _excel() -> bytes:
+            return rb.xlsx(
+                reacoes,
+                plano,
+                eixos=eixos,
+                projeto=str(projeto.get("nome") or ""),
+                responsavel=str(projeto.get("responsavel") or ""),
+                figuras=_figuras_do_excel(),
+            )
+
+        st.download_button(
+            "Baixar o Excel para o engenheiro civil" + (" (PRELIMINAR)" if reacoes.faltam else ""),
+            data=_excel,
+            file_name=rb.nome_do_arquivo(str(projeto.get("nome") or projeto.get("codigo") or "")),
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            icon=":material/table_view:",
+            type="primary",
+            key="rb_robot_excel",
+            help=AJUDA["btn_excel"],
+            disabled=not tabela,
+        )
+        st.markdown("**Registrar no projeto**", help=AJUDA["reg_reacoes"])
+        try:
+            cena = de.cena_do_projeto_robot(modelo, reacoes)
+        except (ArithmeticError, ValueError, KeyError, TypeError):
+            cena = None
+        botao_registrar_calculo(
+            ri.registrar(
+                rb.registro_das_reacoes(
+                    reacoes,
+                    plano,
+                    eixos=eixos,
+                    cena=c3.cena_para_dicionario(cena) if cena is not None else None,
+                    legenda_da_cena=de.legenda_do_projeto(reacoes),
+                ),
+                ri.fonte(
+                    projeto,
+                    finalidade="apoios",
+                    origem="Casos simples do Robot",
+                    tipos=("Reações",),
+                ),
+            ),
+            key=f"robot_registrar_fundacoes_{projeto['id']}",
+            rotulo="Registrar as reações nas bases no projeto ativo",
+            identificar_peca=False,
+        )
