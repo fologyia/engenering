@@ -90,8 +90,13 @@ def _mostrar_adotados(e: bp.EntradaBase, r: bp.ResultadoBase) -> None:
         legenda("h_ef", f"h_ef = {_n(bp.embutimento(e, tab), 0)} mm")
     if not e.e_n_mm:
         legenda("e_n", f"e_n = {_n(g.e_n, 0)} mm")
+    automaticas = []
     if not (e.lx_mm and e.ly_mm):
-        legenda("placa", f"{_n(g.lx, 0)} × {_n(g.ly, 0)} mm")
+        automaticas.append(f"placa {_n(g.lx, 0)} × {_n(g.ly, 0)} mm")
+    if e.tipo in bp.TIPOS_COM_A and not e.a_mm:
+        automaticas.append(f"a = {_n(g.a, 0)} mm (ℓx/2 − a₁)")
+    if automaticas:
+        legenda("placa", "; ".join(automaticas))
     if not e.perna_pilar_mm and r.perna_do_pilar:
         legenda("perna", f"d_w = {_n(r.perna_do_pilar, 0)} mm")
     if not (e.bloco_x_mm and e.bloco_y_mm and e.bloco_z_mm):
@@ -605,7 +610,20 @@ with st.container(border=True), secao_protegida("3. Placa"):
         persist_state="session",
         help=AJUDA["ly_placa"],
     )
-    ADOTADOS["placa"] = colunas[2].empty()
+    a_placa = 0.0
+    if tipo in bp.TIPOS_COM_A:
+        a_placa = colunas[2].number_input(
+            "Distância a (mm) — 0 = automática",
+            0.0,
+            2500.0,
+            0.0,
+            5.0,
+            format="%.0f",
+            key="pb_a",
+            persist_state="session",
+            help=AJUDA["a_placa"],
+        )
+    ADOTADOS["placa"] = st.empty()
 
 with st.container(border=True), secao_protegida("4. Concreto e bloco"):
     st.subheader("4. Concreto e bloco", help=AJUDA["sec_concreto"])
@@ -1211,6 +1229,7 @@ entrada = bp.EntradaBase(
     bloco_z_mm=float(bloco_z),
     lx_mm=float(lx_placa),
     ly_mm=float(ly_placa),
+    a_mm=float(a_placa),
     distribuicao=distribuicao,
 )
 try:

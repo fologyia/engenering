@@ -362,6 +362,12 @@ AJUDA: dict[str, str] = {
         "Comprimento da placa na direção da altura do pilar (mm). Com 0, o mínimo da norma: d + 4·a₁. "
         "Maior que isso, os chumbadores externos vão para perto da borda, a a₁ dela."
     ),
+    "a_placa": (
+        "Distância do eixo da placa (o centro do pilar) até a linha de chumbadores de fora, na "
+        "direção ℓx (mm). Com 0, automática: ℓx/2 − a₁, os chumbadores a a₁ da borda. "
+        "Informada, a placa cresce para ℓx = 2·(a + a₁) (ou a ℓx que você informar, se for "
+        "maior). A menor aceita é d/2 + a₁: o chumbador a a₁ da face da mesa (Tabela 18)."
+    ),
     "ly_placa": (
         "Largura da placa na direção das mesas (mm). Com 0, o mínimo pelos a₁ e a₂. Maior que isso, "
         "os chumbadores ficam centrados e sobra borda dos dois lados."

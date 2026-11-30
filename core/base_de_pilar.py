@@ -135,6 +135,8 @@ NOMES_CURTOS = {
 }
 #: Os tipos da Figura 21; os outros vão pelo método geral (extensão da 6.7).
 TIPOS_DA_NORMA = (TIPO_1, TIPO_2)
+#: As disposições com a linha de chumbadores externa fora das mesas, a = ℓx/2 − a₁ (editável).
+TIPOS_COM_A = (TIPO_1, TIPO_ROTULADA_X, TIPO_INTERNOS_E_EXTERNOS)
 #: Quantos chumbadores cada disposição admite.
 QUANTIDADES = {
     TIPO_1: (4, 6, 8),
@@ -416,6 +418,9 @@ class EntradaBase:
     # ficam a a₁ da borda em ℓx (tipo 1) e centrados em ℓy
     lx_mm: float = 0.0
     ly_mm: float = 0.0
+    # a: do eixo da placa à linha de chumbadores externa, em ℓx (0 = automática: ℓx/2 − a₁). Só
+    # nas disposições com chumbadores fora das mesas (TIPOS_COM_A); a menor é d/2 + a₁.
+    a_mm: float = 0.0
     # como a pressão de contato se distribui: o bloco uniforme da 6.7 ou a linear elástica
     distribuicao: str = DISTRIBUICAO_NBR
     vx_kN: float | None = None
@@ -1081,7 +1086,7 @@ def _validar(e: EntradaBase) -> None:
         )
     medidas = (
         e.a1_mm, e.a1_x_mm, e.a2_mm, e.bloco_x_mm, e.bloco_y_mm, e.e_n_mm, e.t_arruela_mm,
-        e.lx_mm, e.ly_mm,
+        e.lx_mm, e.ly_mm, e.a_mm,
     )  # fmt: skip
     if min(*medidas, e.e_h_mm, e.chapa_na_ponta_mm, e.h_ef_mm, e.n_rd_fabricante_kN) < 0:
         raise BaseInvalida("Medidas da base não podem ser negativas.")
@@ -1135,6 +1140,15 @@ def geometria(e: EntradaBase) -> Geometria:
     a1_x = (e.a1_x_mm or tab.a1) if e.tipo == TIPO_2 else a1  # nota f da Tabela 18
     n_b = e.n_chumbadores
     lx = d + 4 * a1_x  # a₁ do furo à borda e a₁ do furo à mesa (tipo 1) ou 2·a₁ até a mesa
+    a_informada = e.a_mm if e.tipo in TIPOS_COM_A else 0.0
+    if a_informada:
+        if a_informada < d / 2 + a1 - 1e-6:
+            raise BaseInvalida(
+                f"A distância a precisa de ao menos {d / 2 + a1:.0f} mm com este perfil e a₁ "
+                f"(d/2 + a₁ = {d / 2:.0f} + {a1:.0f}: o a₁ da Tabela 18 entre o furo e a face da "
+                "mesa): aumente a ou deixe 0."
+            )
+        lx = 2 * (a_informada + a1)  # o a₁ do furo à borda
     if e.tipo in TIPOS_DA_NORMA:
         ly = (0.5 * n_b - 1) * a2 + 2 * a1
     elif e.tipo == TIPO_ROTULADA_X:  # uma fileira no eixo x: a placa cobre o perfil (+ 12,5 mm)
@@ -1149,7 +1163,8 @@ def geometria(e: EntradaBase) -> Geometria:
         if e.lx_mm < lx - 1e-6:
             raise BaseInvalida(
                 f"A placa em ℓx precisa de ao menos {lx:.0f} mm com este perfil, a₁ e chumbador "
-                "(d + 4·a₁): aumente ℓx ou deixe 0."
+                + ("(2·(a + a₁))" if a_informada else "(d + 4·a₁)")
+                + ": aumente ℓx ou deixe 0."
             )
         lx = e.lx_mm
     if e.ly_mm:
@@ -1166,13 +1181,16 @@ def geometria(e: EntradaBase) -> Geometria:
         TIPO_ROTULADA_X: None,  # fora das mesas
         TIPO_INTERNOS_E_EXTERNOS: a2 + 1.75 * (a2 - t_w),  # dois de cada lado da alma
     }[e.tipo]
-    a = {
-        TIPO_1: lx / 2 - a1,
-        TIPO_2: a2 / 2,
-        TIPO_ROTULADA: 0.0,
-        TIPO_ROTULADA_X: lx / 2 - a1,
-        TIPO_INTERNOS_E_EXTERNOS: lx / 2 - a1,
-    }[e.tipo]
+    a = (
+        a_informada
+        or {
+            TIPO_1: lx / 2 - a1,
+            TIPO_2: a2 / 2,
+            TIPO_ROTULADA: 0.0,
+            TIPO_ROTULADA_X: lx / 2 - a1,
+            TIPO_INTERNOS_E_EXTERNOS: lx / 2 - a1,
+        }[e.tipo]
+    )
     m = (lx - 0.95 * d) / 2
     if forma == FORMA_U:  # o maior dos dois balanços: além do dorso e além de 0,80·b_f
         x_barra = abs(y_dorso)
@@ -5450,6 +5468,7 @@ def registro_base(
         "a3_mm": tab.a3 if medidas is not None else None,
         "placa": f"{_n(g.lx, 0)} × {_n(g.ly, 0)} × {_n(e.t_placa_mm, 1)} mm ({e.aco_placa})",
         "a1_mm": g.a1,
+        "a_mm": g.a if e.tipo in TIPOS_COM_A else None,
         "a1_x_mm": g.a1_x if e.tipo == TIPO_2 else None,
         "a2_mm": g.a2,
         "fck_MPa": e.fck_MPa,

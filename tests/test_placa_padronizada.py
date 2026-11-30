@@ -136,3 +136,31 @@ def test_pes_de_outro_perfil_ficam_para_um_botao(banco_com_projeto):
     tabela = next(d.value for d in t.dataframe if "Combinação que manda" in d.value.columns)
     assert list(tabela["Pé"]) == ["Nó 1"]
     assert t.button(key="pb_usar_perfil_0").label == "Testar os pés de W 250 x 32,7"
+
+
+def test_distancia_a_automatica_ou_informada():
+    import pytest
+
+    e = bdp.EntradaBase()
+    g = bdp.calcular(e).geometria
+    assert g.a == g.lx / 2 - g.a1  # automática
+    maior = bdp.calcular(replace(e, a_mm=g.a + 50)).geometria
+    assert maior.a == g.a + 50 and maior.lx == 2 * (g.a + 50 + g.a1)
+    assert {abs(x) for x, _ in maior.posicoes} == {g.a + 50}
+    com_lx = bdp.calcular(replace(e, a_mm=g.a + 50, lx_mm=maior.lx + 100)).geometria
+    assert com_lx.a == g.a + 50 and com_lx.lx == maior.lx + 100  # sobra borda
+    with pytest.raises(bdp.BaseInvalida, match="d/2"):
+        bdp.calcular(replace(e, a_mm=g.d / 2 + g.a1 - 5))
+    with pytest.raises(bdp.BaseInvalida, match="ℓx"):
+        bdp.calcular(replace(e, a_mm=g.a + 50, lx_mm=maior.lx - 10))
+    # tipo 2: a é a₂/2, o campo não vale
+    tipo2 = replace(e, tipo=bdp.TIPO_2, a_mm=999)
+    assert bdp.calcular(tipo2).geometria.a == bdp.calcular(replace(tipo2, a_mm=0)).geometria.a
+
+
+def test_pagina_aceita_a_informada(banco_isolado):
+    t = _abrir(pb_a=0.0)
+    assert any("a = " in c.value and "ℓx/2" in c.value for c in t.caption)
+    t.number_input(key="pb_a").set_value(260.0).run()
+    assert not t.exception
+    assert not any("a = " in c.value and "ℓx/2" in c.value for c in t.caption)
