@@ -104,6 +104,22 @@ disposições marcam os que saem da faixa 5/8"–1" do critério Anglo.
   talas" e "Todas as emendas do modelo" (`components/emendas_do_modelo_ui.py`). Testes:
   `tests/test_emendas_do_modelo.py` (contra o pórtico 3D resolvido de `tests/portico_3d_teste01.py`).
 
+## Emenda padronizada (Robot ou SolidWorks)
+
+- `core/emendas_padronizadas.py`: no Robot, a emenda é o nó (fora dos apoios) em que um pilar em
+  pé termina e outro começa; os esforços são os de "Trazer do modelo" (`ri.selecionar`) na ponta
+  de baixo do pilar de cima, K·L da tabela das barras ou o comprimento da barra, N_c,Rd pela
+  Flambagem de colunas, a = 0 e vão da situação b = barra de cima. No SolidWorks, as entradas de
+  `core/emendas_do_modelo.py`.
+- As emendas com o mesmo par de perfis formam um grupo com uma tala só: sugerida para a
+  envoltória (todas as combinações, maior K·L, maior N_c,Rd → maior esforço mínimo de 6.1.6.2) e
+  conferida emenda a emenda com os próprios esforços (`verificar_com`).
+- Tela: seção "Emenda padronizada" no topo da página (toggle `emp_padronizada`): preenche e trava
+  perfis, pilar e combinações; as talas são sugeridas de novo quando o parafuso muda; seção
+  "Emenda a emenda" depois do resumo; o registro leva a lista das emendas (`com_as_emendas`).
+  "Todas as emendas do modelo" (fim da página) mostra uma tala por perfil de coluna. Testes:
+  `tests/test_emendas_padronizadas.py` (pórtico de dois andares do Robot gerado no teste).
+
 ## Fora do escopo (extensível)
 
 Emenda soldada, chapa de topo, perfis I/L/T, montagem, division plate (SCI P206/P212) e AISC 341.

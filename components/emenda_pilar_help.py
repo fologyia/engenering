@@ -206,8 +206,34 @@ AJUDA: dict[str, str] = {
         "bordas). Confira o resultado e ajuste à mão se quiser."
     ),
     "sec_todas": (
-        "Verifica de uma vez todas as emendas do modelo, cada uma com os esforços dela e as talas "
-        "sugeridas, usando o parafuso, os aços das talas e o tipo de emenda desta página."
+        "Verifica de uma vez todas as emendas do modelo. As emendas com os mesmos perfis (o pilar "
+        "de cima e o de baixo) usam a mesma tala, sugerida para a pior delas; cada emenda é "
+        "conferida com os próprios esforços. Vale o parafuso, os aços das talas e o tipo de "
+        "emenda desta página."
+    ),
+    "sec_padronizada": (
+        "Ligada, a página puxa do modelo (Robot ou SolidWorks) todas as emendas dos pilares — "
+        "fora as bases, que são as Placas de base — e junta as que têm os mesmos perfis. A "
+        "página fica com os perfis e com as combinações de todas as emendas do grupo, e as talas "
+        "já vêm sugeridas para esse perfil de coluna. Mudou o parafuso, as talas são sugeridas de "
+        "novo. Desligada, a emenda é uma só, digitada ou trazida do modelo."
+    ),
+    "padronizada": (
+        "Uma tala padrão por perfil de coluna, valendo para todas as emendas desse perfil. "
+        "Desligue para verificar uma emenda em particular."
+    ),
+    "grupo": (
+        "A tala padronizada é de um par de perfis (o pilar de cima sobre o de baixo). Cada opção "
+        "mostra quantas emendas do modelo têm esse par."
+    ),
+    "btn_resugerir": (
+        "Sugere de novo as talas deste perfil de coluna, para o parafuso escolhido, desfazendo o "
+        "que foi mudado à mão nas talas."
+    ),
+    "sec_emenda_a_emenda": (
+        "Cada emenda do grupo conferida com as talas e o parafuso acima e com os próprios "
+        "esforços (as combinações daquela emenda). O resultado da página, acima, é o da "
+        "envoltória: todas as combinações de todas as emendas juntas."
     ),
     "verificar_todas": "Ligue para verificar todas as emendas do modelo (pode levar alguns segundos).",
     # memorial e registro

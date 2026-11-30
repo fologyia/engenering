@@ -18,7 +18,9 @@ from components.ui import cabecalho_pagina, configurar_pagina
 from components.verification_table import COR_STATUS, mostrar_tabela_verificacoes
 from core import desenho_emenda_pilar as de
 from core import emenda_pilar as ep
+from core import emendas_padronizadas as epz
 from core import robot
+from core import robot_integracao as ri
 from core.project_store import obter_projeto_ativo
 
 configurar_pagina("Emenda de pilar", ":material/vertical_split:")
@@ -43,7 +45,7 @@ emu.aplicar_pendentes()  # o que veio do modelo ou da sugestão das talas
 
 def _numero(rotulo: str, chave: str, padrao: float, ajuda: str, coluna: Any = st, *,
             minimo: float = 0.0, maximo: float = 1e6, passo: float = 1.0,
-            formato: str = "%.1f") -> float:  # fmt: skip
+            formato: str = "%.1f", travado: bool = False) -> float:  # fmt: skip
     return float(
         coluna.number_input(
             rotulo,
@@ -54,6 +56,7 @@ def _numero(rotulo: str, chave: str, padrao: float, ajuda: str, coluna: Any = st
             format=formato,
             key=chave,
             persist_state="session",
+            disabled=travado,
             help=AJUDA[ajuda],
         )  # fmt: skip
     )
@@ -75,7 +78,13 @@ def _inteiro(rotulo: str, chave: str, padrao: int, ajuda: str, coluna: Any = st)
 
 
 def _escolha(
-    rotulo: str, chave: str, opcoes: Any, padrao: str, ajuda: str, coluna: Any = st
+    rotulo: str,
+    chave: str,
+    opcoes: Any,
+    padrao: str,
+    ajuda: str,
+    coluna: Any = st,
+    travado: bool = False,
 ) -> str:
     opcoes = list(opcoes)
     return str(
@@ -85,6 +94,7 @@ def _escolha(
             index=opcoes.index(padrao),
             key=chave,
             persist_state="session",
+            disabled=travado,
             help=AJUDA[ajuda],
         )  # fmt: skip
     )
@@ -92,15 +102,22 @@ def _escolha(
 
 projeto_ativo = obter_projeto_ativo()
 modelo = emu.ModeloDoProjeto(projeto_ativo)
-with st.container(border=True), secao_protegida("Trazer do modelo"):
-    if projeto_ativo and robot.ativo(projeto_ativo):
-        robot_ui.emenda(
-            "emp_robot",
-            lambda linhas, notas: emu.deixar_para_a_proxima({emu.CASOS_BASE: linhas}, notas),
-        )
-    else:
-        emu.secao_trazer_do_modelo(modelo, P)
-    emu.mostrar_notas_da_origem()
+grupo: epz.GrupoDeEmendas | None = None
+with st.container(border=True), secao_protegida("Emenda padronizada"):
+    grupo = emu.secao_padronizada(projeto_ativo, P)
+    if grupo is not None:
+        emu.mostrar_notas_da_origem()
+do_modelo = grupo is not None  # perfis e esforços vêm do modelo: os campos ficam travados
+if not do_modelo:
+    with st.container(border=True), secao_protegida("Trazer do modelo"):
+        if projeto_ativo and robot.ativo(projeto_ativo):
+            robot_ui.emenda(
+                "emp_robot",
+                lambda linhas, notas: emu.deixar_para_a_proxima({emu.CASOS_BASE: linhas}, notas),
+            )
+        else:
+            emu.secao_trazer_do_modelo(modelo, P)
+        emu.mostrar_notas_da_origem()
 
 with st.container(border=True), secao_protegida("1. Perfis e materiais"):
     st.subheader("1. Perfis e materiais", help=AJUDA["sec_perfis"])
@@ -111,6 +128,7 @@ with st.container(border=True), secao_protegida("1. Perfis e materiais"):
             horizontal=True,
             key="emp_familia",
             persist_state="session",
+            disabled=do_modelo,
             help=AJUDA["familia"],
         )  # fmt: skip
     )
@@ -121,10 +139,13 @@ with st.container(border=True), secao_protegida("1. Perfis e materiais"):
     sufixo = "_u" if eh_u else ""
     c = st.columns(4)
     perfil_s = _escolha("Pilar superior", "emp_perfil_s" + sufixo, lista, padrao_perfil,
-                        "perfil_superior", c[0])  # fmt: skip
+                        "perfil_superior", c[0], do_modelo)  # fmt: skip
     perfil_i = _escolha("Pilar inferior", "emp_perfil_i" + sufixo, lista, padrao_perfil,
-                        "perfil_inferior", c[1])  # fmt: skip
-    aco_p = _escolha("Aço dos perfis", "emp_aco_p", ep.ACOS, P.aco_perfis, "aco_perfis", c[2])
+                        "perfil_inferior", c[1], do_modelo)  # fmt: skip
+    aco_p = _escolha("Aço dos perfis", "emp_aco_p", ep.ACOS, P.aco_perfis, "aco_perfis", c[2],
+                     do_modelo)  # fmt: skip
+    if do_modelo:
+        st.caption(":material/link: Os perfis e o aço vêm do modelo (Emenda padronizada).")
     aco_t = _escolha("Aço das talas", "emp_aco_t", ep.ACOS, P.aco_talas, "aco_talas", c[3])
     c = st.columns(3)
     E = _numero("E (MPa)", "emp_E", P.E, "E", c[0], minimo=1.0, passo=1000.0, formato="%.0f")
@@ -161,25 +182,64 @@ with st.container(border=True), secao_protegida("3. Tipo de emenda"):
 with st.container(border=True), secao_protegida("4. Pilar"):
     st.subheader("4. Pilar", help=AJUDA["sec_pilar"])
     c = st.columns(5)
-    Lx = _numero("Lx (mm)", "emp_Lx", P.Lx, "Lx", c[0], minimo=1.0, passo=100.0, formato="%.0f")
-    Kx = _numero(
-        "Kx", "emp_Kx", P.Kx, "Kx", c[1], minimo=0.1, maximo=5.0, passo=0.05, formato="%.2f"
+    Lx = _numero(
+        "Lx (mm)",
+        "emp_Lx",
+        P.Lx,
+        "Lx",
+        c[0],
+        minimo=1.0,
+        passo=100.0,
+        formato="%.0f",
+        travado=do_modelo,
     )
-    Ly = _numero("Ly (mm)", "emp_Ly", P.Ly, "Ly", c[2], minimo=1.0, passo=100.0, formato="%.0f")
+    Kx = _numero(
+        "Kx",
+        "emp_Kx",
+        P.Kx,
+        "Kx",
+        c[1],
+        minimo=0.1,
+        maximo=5.0,
+        passo=0.05,
+        formato="%.2f",
+        travado=do_modelo,
+    )
+    Ly = _numero(
+        "Ly (mm)",
+        "emp_Ly",
+        P.Ly,
+        "Ly",
+        c[2],
+        minimo=1.0,
+        passo=100.0,
+        formato="%.0f",
+        travado=do_modelo,
+    )
     Ky = _numero(
-        "Ky", "emp_Ky", P.Ky, "Ky", c[3], minimo=0.1, maximo=5.0, passo=0.05, formato="%.2f"
+        "Ky",
+        "emp_Ky",
+        P.Ky,
+        "Ky",
+        c[3],
+        minimo=0.1,
+        maximo=5.0,
+        passo=0.05,
+        formato="%.2f",
+        travado=do_modelo,
     )
     a = _numero("Altura da emenda, a (mm)", "emp_a", P.a, "a", c[4], minimo=0.0, passo=100.0,
-                formato="%.0f")  # fmt: skip
+                formato="%.0f", travado=do_modelo)  # fmt: skip
     c = st.columns(5)
     vao_b = _numero("Vão da situação b (mm)", "emp_vao_b", 0.0, "vao_b", c[4], passo=100.0,
-                    formato="%.0f")  # fmt: skip
+                    formato="%.0f", travado=do_modelo)  # fmt: skip
     usar_nc = c[0].toggle("Informar N_c,Rd", value=False, key="emp_usar_nc",
-                          persist_state="session", help=AJUDA["usar_nc"])  # fmt: skip
+                          persist_state="session", disabled=do_modelo,
+                          help=AJUDA["usar_nc"])  # fmt: skip
     nc_informado = None
     if usar_nc:
         nc_informado = _numero("N_c,Rd (kN)", "emp_nc", 1000.0, "nc_rd", c[1], minimo=1.0,
-                               passo=10.0)  # fmt: skip
+                               passo=10.0, travado=do_modelo)  # fmt: skip
     criterio = _escolha("Esforço mínimo", "emp_criterio", ep.CRITERIOS_MINIMO, P.criterio_minimo,
                         "criterio", c[2])  # fmt: skip
     distribuicao = _escolha("Distribuição de N", "emp_distribuicao", ep.DISTRIBUICOES,
@@ -197,6 +257,7 @@ with st.container(border=True), secao_protegida("5. Esforços na emenda"):
         hide_index=True,
         width="stretch",
         key="emp_casos",
+        disabled=do_modelo,
         column_config={
             "Caso": st.column_config.TextColumn(help=AJUDA["casos"]),
             "N (kN)": st.column_config.NumberColumn(help=AJUDA["casos"], default=0.0),
@@ -205,6 +266,11 @@ with st.container(border=True), secao_protegida("5. Esforços na emenda"):
             "M_y (kN·m)": st.column_config.NumberColumn(help=AJUDA["casos"], default=0.0),
         },
     )
+    if do_modelo:
+        st.caption(
+            ":material/link: O pilar (K·L, N_c,Rd, vão da situação b) e as combinações de todas as "
+            "emendas do grupo vêm do modelo; a emenda fica no travamento de baixo (a = 0) no Robot."
+        )
     casos = []
 
     def _v(linha: dict[str, Any], chave: str) -> float:
@@ -291,7 +357,7 @@ if erros:
 r = ep.calcular(entrada)
 resumo = ep.resumo(r)
 
-st.header("Resultados")
+st.header("Resultados" + (f" — envoltória das emendas {grupo.perfis}" if grupo else ""))
 with st.container(border=True), secao_protegida("Resumo"):
     st.subheader("Resumo", help=AJUDA["sec_resumo"])
     c = st.columns(5)
@@ -309,6 +375,11 @@ with st.container(border=True), secao_protegida("Resumo"):
         st.warning(r.resumo_da_situacao, icon=":material/warning:")
     else:
         st.error(r.resumo_da_situacao, icon=":material/error:")
+
+verificadas_do_grupo: list[Any] = []
+if grupo is not None:
+    with st.container(border=True), secao_protegida("Emenda a emenda"):
+        verificadas_do_grupo = emu.secao_emenda_a_emenda(grupo, entrada)
 
 with st.container(border=True), secao_protegida("Avisos"):
     st.subheader("Avisos", help=AJUDA["res_avisos"])
@@ -376,14 +447,22 @@ with st.container(border=True), secao_protegida("Exportar"):
 with st.container(border=True), secao_protegida("Memorial desta emenda"):
     st.subheader("Memorial desta emenda", help=AJUDA["sec_memorial"])
     figuras = de.figuras_para_o_registro(r)
-    registro_emenda = robot_ui.registro(
-        "emp_robot",
-        ep.registro(r, figuras=figuras),
-        [
-            {"Caso": c.nome, "N (kN)": c.N, "M_x (kN·m)": c.Mx, "V (kN)": c.V, "M_y (kN·m)": c.My}
-            for c in casos
-        ],
-    )
+    if grupo is not None:
+        registro_emenda = epz.com_as_emendas(
+            ep.registro(r, figuras=figuras), grupo, verificadas_do_grupo
+        )
+        if projeto_ativo and robot.ativo(projeto_ativo):
+            registro_emenda = ri.registrar(registro_emenda, ri.fonte(projeto_ativo))
+    else:
+        registro_emenda = robot_ui.registro(
+            "emp_robot",
+            ep.registro(r, figuras=figuras),
+            [
+                {"Caso": c.nome, "N (kN)": c.N, "M_x (kN·m)": c.Mx, "V (kN)": c.V,
+                 "M_y (kN·m)": c.My}
+                for c in casos
+            ],
+        )  # fmt: skip
     botoes = st.columns(2)
     botoes[0].download_button(
         "Baixar o memorial (Word)",
@@ -412,4 +491,4 @@ with st.container(border=True), secao_protegida("Registrar no projeto"):
     )
 
 with st.container(border=True), secao_protegida("Todas as emendas do modelo"):
-    emu.secao_todas_as_emendas(modelo, entrada)
+    emu.secao_todas_as_emendas(projeto_ativo, entrada)

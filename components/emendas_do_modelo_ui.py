@@ -1,9 +1,11 @@
-"""A Emenda de pilar ligada ao modelo do SolidWorks: trazer uma emenda, sugerir as talas e verificar
-todas as emendas do modelo de uma vez (:mod:`core.emendas_do_modelo`)."""
+"""A Emenda de pilar ligada ao modelo (SolidWorks ou Robot): trazer uma emenda, sugerir as talas,
+a emenda padronizada (uma tala por perfil de coluna) e verificar todas as emendas do modelo de uma
+vez (:mod:`core.emendas_do_modelo`, :mod:`core.emendas_padronizadas`)."""
 
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any
 
 import pandas as pd
@@ -14,12 +16,15 @@ from components.project_tools import botao_registrar_calculo
 from core import colunas_do_modelo as cdm
 from core import emenda_pilar as ep
 from core import emendas_do_modelo as edm
+from core import emendas_padronizadas as epz
 from core import leitura_do_modelo as ld
 from core import load_combinations as comb
 from core import memorial_modelo as mmod
 from core import plano_de_cargas as pc
+from core import robot
+from core import robot_integracao as ri
 from core import tratamento_do_modelo as tm
-from core.project_store import obter_projeto_ativo
+from core.project_store import CAMPO_GRAVACAO
 
 PENDENTE = "emp_valores_pendentes"
 NOTAS = "emp_notas_da_origem"
@@ -188,29 +193,179 @@ def botao_sugerir_talas(entrada: ep.EntradaEmenda) -> None:
     st.rerun()
 
 
-def secao_todas_as_emendas(modelo: ModeloDoProjeto, padrao: ep.EntradaEmenda) -> None:
-    st.subheader("Todas as emendas do modelo", help=AJUDA["sec_todas"])
-    if not modelo.tem_modelo or not modelo.emendas:
-        st.caption("Sem emendas no modelo do projeto ativo.")
-        return
-    estados = st.session_state.get("emp_estados") or [comb.ELU_NORMAL]
-    base = str(st.session_state.get("emp_base_modelo") or cdm.BASE_ROTULADA)
-    st.caption(
-        f"{len(modelo.emendas)} emenda(s). Cada uma com o parafuso, os aços das talas e o tipo de "
-        "emenda desta página, e as talas sugeridas para ela. Estados-limite: "
-        + ", ".join(estados)
-        + "."
-    )
-    if not st.toggle("Verificar todas as emendas", key="emp_verificar_todas",
-                     help=AJUDA["verificar_todas"]):  # fmt: skip
-        return
-    assert modelo.dados is not None
-    verificadas, avisos = edm.verificar_emendas(
-        modelo.dados, modelo.geometria, modelo.plano, estados, padrao, base=base,
-        leituras=modelo.leituras,
+# ---------------------------------------------------------------------------------------------
+# Emenda padronizada: todas as emendas do modelo, uma tala por perfil de coluna
+# ---------------------------------------------------------------------------------------------
+PADRONIZADA = "emp_padronizada"
+APLICADA = "emp_padronizada_aplicada"
+GUARDADAS = "emp_emendas_guardadas"
+
+
+def _estados() -> list[str]:
+    return list(st.session_state.get("emp_estados") or [comb.ELU_NORMAL])
+
+
+def _base() -> str:
+    return str(st.session_state.get("emp_base_modelo") or cdm.BASE_ROTULADA)
+
+
+def emendas_do_projeto(projeto: Mapping[str, Any] | None) -> epz.EmendasDoProjeto:
+    """As emendas do modelo do projeto ativo, guardadas enquanto o projeto não for gravado de
+    novo (a leitura passa pela Flambagem de colunas em cada emenda)."""
+    if not projeto:
+        return epz.EmendasDoProjeto("", motivo="sem projeto ativo")
+    estados, base = _estados(), _base()
+    chave = (
+        projeto.get("id"), projeto.get(CAMPO_GRAVACAO), projeto.get("updated_at"),
+        tuple(estados), base,
     )  # fmt: skip
-    for aviso in avisos:
+    guardado = st.session_state.get(GUARDADAS)
+    if guardado is not None and guardado[0] == chave:
+        return guardado[1]
+    emendas = epz.emendas_do_projeto(projeto, estados, ep.EntradaEmenda(), base=base)
+    st.session_state[GUARDADAS] = (chave, emendas)
+    return emendas
+
+
+def _da_pagina(padrao: ep.EntradaEmenda) -> ep.EntradaEmenda:
+    """O parafuso, os aços e o tipo de emenda como estão nos campos (da execução anterior)."""
+    s = st.session_state
+    return replace(
+        padrao,
+        diametro=s.get("emp_diam", padrao.diametro), grau=s.get("emp_grau", padrao.grau),
+        rosca_no_plano=bool(s.get("emp_rosca", padrao.rosca_no_plano)),
+        aco_talas=s.get("emp_aco_t", padrao.aco_talas),
+        contato=bool(s.get("emp_contato", padrao.contato)),
+        gap=float(s.get("emp_gap", padrao.gap)),
+        criterio_minimo=s.get("emp_criterio", padrao.criterio_minimo),
+        distribuicao=s.get("emp_distribuicao", padrao.distribuicao),
+    )  # fmt: skip
+
+
+def _aplicar_grupo(grupo: epz.GrupoDeEmendas, padrao: ep.EntradaEmenda, origem: str) -> None:
+    """Os perfis, o pilar, as combinações de todas as emendas do grupo e as talas sugeridas vão
+    para os campos (a página ainda não os desenhou)."""
+    envoltoria = epz.entrada_do_grupo(grupo, _da_pagina(padrao))
+    campos = campos_dos_perfis_e_esforcos(envoltoria)
+    notas = [
+        f"Emenda padronizada ({origem}): {grupo.nome}. O resultado da página é o da envoltória "
+        f"das {len(grupo.montadas)} emendas (todas as combinações juntas); a seção Emenda a "
+        "emenda, depois do resumo, confere cada uma."
+    ]
+    try:
+        sugestao: ep.Sugestao | None = ep.sugerir_talas(envoltoria)
+    except ValueError as falha:
+        sugestao = None
+        notas.append(f"Talas não sugeridas: {falha}")
+    if sugestao is not None and sugestao.cabe:
+        campos.update(campos_das_talas(sugestao.entrada))
+        notas += [f"Talas sugeridas para a coluna {grupo.perfis}.", *sugestao.notas]
+    elif sugestao is not None:
+        notas += [f"Talas não sugeridas: {n}" for n in sugestao.notas]
+    for chave, valor in campos.items():
+        st.session_state[chave] = valor
+    st.session_state.pop("emp_casos", None)  # as edições antigas da tabela não valem mais
+    st.session_state[NOTAS] = notas
+
+
+def secao_padronizada(
+    projeto: Mapping[str, Any] | None, padrao: ep.EntradaEmenda
+) -> epz.GrupoDeEmendas | None:
+    """No topo da página. Ligada, devolve o grupo (o perfil de coluna) que a página verifica, com
+    os perfis, as combinações e as talas já nos campos."""
+    st.subheader("Emenda padronizada", help=AJUDA["sec_padronizada"])
+    ligada = st.toggle(
+        "Mesma emenda em todas as emendas do modelo (tala padronizada por perfil de coluna)",
+        key=PADRONIZADA,
+        persist_state="session",
+        help=AJUDA["padronizada"],
+    )
+    if not ligada:
+        st.session_state.pop(APLICADA, None)
+        st.caption("Desligada: uma emenda de cada vez — digitada ou trazida do modelo abaixo.")
+        return None
+    c = st.columns([2, 1])
+    c[0].multiselect(
+        "Estados-limite", list(comb.COMBINACOES_ULTIMAS), default=[comb.ELU_NORMAL],
+        key="emp_estados", help=AJUDA["estados"],
+    )  # fmt: skip
+    if projeto and not robot.ativo(projeto):
+        c[1].radio("Base no apoio", cdm.BASES, key="emp_base_modelo", help=AJUDA["base"])
+    if not st.session_state.get("emp_estados"):
+        st.caption("Escolha pelo menos um estado-limite.")
+        return None
+    emendas = emendas_do_projeto(projeto)
+    if not emendas.montadas:
+        st.warning(
+            f"Sem emendas no modelo: {emendas.motivo}. Desligue a opção para informar a emenda "
+            "à mão.",
+            icon=":material/warning:",
+        )
+        return None
+    for aviso in emendas.avisos:
         st.warning(aviso, icon=":material/warning:")
+    fora = [f"{m.emenda.nome} ({m.motivo})" for m in emendas.montadas if m.entrada is None]
+    if fora:
+        st.info("Ficaram de fora: " + "; ".join(fora) + ".", icon=":material/info:")
+    grupos = epz.agrupar(emendas.montadas)
+    if not grupos:
+        st.warning("Nenhuma emenda tem os perfis e os esforços.", icon=":material/warning:")
+        return None
+    por_chave = {g.chave: g for g in grupos}
+    if st.session_state.get("emp_grupo") not in por_chave:
+        st.session_state["emp_grupo"] = grupos[0].chave
+    if len(grupos) > 1:
+        st.radio(
+            "Perfil da coluna (a tala padronizada é de um par de perfis)",
+            list(por_chave),
+            format_func=lambda k: por_chave[k].nome,
+            horizontal=True,
+            key="emp_grupo",
+            help=AJUDA["grupo"],
+        )
+    grupo = por_chave[str(st.session_state["emp_grupo"])]
+    st.dataframe(
+        pd.DataFrame(
+            [
+                {
+                    "Emenda": m.emenda.nome,
+                    "Origem": m.emenda.origem,
+                    "Combinações": len(m.entrada.casos),
+                    "N máx. (kN)": max(x.N for x in m.entrada.casos),
+                    "M_x máx. (kN·m)": max(abs(x.Mx) for x in m.entrada.casos),
+                    "V máx. (kN)": max(abs(x.V) for x in m.entrada.casos),
+                }
+                for m in grupo.montadas
+                if m.entrada is not None
+            ]
+        ),
+        hide_index=True,
+        width="stretch",
+        column_config={
+            k: st.column_config.NumberColumn(format="%.2f")
+            for k in ("N máx. (kN)", "M_x máx. (kN·m)", "V máx. (kN)")
+        },
+    )
+    pagina = _da_pagina(padrao)
+    assinatura = (
+        st.session_state[GUARDADAS][0], grupo.chave, pagina.diametro, pagina.grau,
+        pagina.aco_talas, pagina.contato,
+    )  # fmt: skip
+    if st.button("Sugerir de novo as talas desta coluna", icon=":material/auto_fix_high:",
+                 key="emp_resugerir", help=AJUDA["btn_resugerir"]):  # fmt: skip
+        st.session_state.pop(APLICADA, None)
+    if st.session_state.get(APLICADA) != assinatura:
+        _aplicar_grupo(grupo, padrao, emendas.origem)
+        st.session_state[APLICADA] = assinatura
+    st.caption(
+        f":material/check: {len(grupo.montadas)} emenda(s) {grupo.perfis} ({emendas.origem}): "
+        "os perfis, o pilar e as combinações de todas já estão nos campos, e as talas foram "
+        "sugeridas para esta coluna. Escolha o parafuso abaixo; as talas acompanham."
+    )
+    return grupo
+
+
+def _tabela_das_emendas(verificadas: list[edm.EmendaVerificada]) -> None:
     st.dataframe(
         pd.DataFrame(edm.linhas_da_tabela(verificadas), columns=list(edm.COLUNAS)),
         hide_index=True,
@@ -222,12 +377,69 @@ def secao_todas_as_emendas(modelo: ModeloDoProjeto, padrao: ep.EntradaEmenda) ->
             **{c: st.column_config.NumberColumn(format="%.2f") for c in edm.COLUNAS if "(kN" in c},
         },
     )
+
+
+def secao_emenda_a_emenda(
+    grupo: epz.GrupoDeEmendas, entrada: ep.EntradaEmenda
+) -> list[edm.EmendaVerificada]:
+    st.subheader(f"Emenda a emenda ({grupo.perfis})", help=AJUDA["sec_emenda_a_emenda"])
+    verificadas = epz.verificar_com(grupo, entrada)
+    _tabela_das_emendas(verificadas)
+    nao = [v.emenda.nome for v in verificadas if v.status == "NÃO OK"]
+    sem = [f"{v.emenda.nome} ({v.motivo})" for v in verificadas if v.status == edm.STATUS_PENDENTE]
+    if nao:
+        st.error("Não atendem com esta tala: " + "; ".join(nao) + ".", icon=":material/error:")
+    if sem:
+        st.warning("Sem verificação: " + "; ".join(sem) + ".", icon=":material/warning:")
+    if not nao and not sem:
+        st.success(
+            f"As {len(verificadas)} emendas atendem com esta tala.", icon=":material/check_circle:"
+        )
+    return verificadas
+
+
+def secao_todas_as_emendas(projeto: Mapping[str, Any] | None, padrao: ep.EntradaEmenda) -> None:
+    st.subheader("Todas as emendas do modelo", help=AJUDA["sec_todas"])
+    if not projeto:
+        st.caption("Sem projeto ativo.")
+        return
+    if not st.toggle("Verificar todas as emendas", key="emp_verificar_todas",
+                     help=AJUDA["verificar_todas"]):  # fmt: skip
+        st.caption(
+            "Cada perfil de coluna com a sua tala padronizada, com o parafuso, os aços das talas "
+            "e o tipo de emenda desta página. Estados-limite: " + ", ".join(_estados()) + "."
+        )
+        return
+    emendas = emendas_do_projeto(projeto)
+    if not emendas.montadas:
+        st.caption(f"Sem emendas no modelo: {emendas.motivo}.")
+        return
+    for aviso in emendas.avisos:
+        st.warning(aviso, icon=":material/warning:")
+    feitos, pendentes = epz.verificar_todas(emendas, padrao)
+    st.markdown("**Uma tala por perfil de coluna**")
+    st.dataframe(
+        pd.DataFrame(epz.linhas_dos_grupos(feitos), columns=list(epz.COLUNAS_DOS_GRUPOS)),
+        hide_index=True,
+        width="stretch",
+        column_config={
+            "Aproveitamento máx. (%)": st.column_config.ProgressColumn(
+                min_value=0.0, max_value=100.0, format="%.0f %%"
+            )
+        },
+    )
+    verificadas = [v for g in feitos for v in g.verificadas] + pendentes
+    st.markdown("**Emenda a emenda**")
+    _tabela_das_emendas(verificadas)
+    registro = edm.registro_das_emendas(verificadas, padrao, _estados())
+    if emendas.origem == epz.ORIGEM_ROBOT:
+        registro = ri.registrar(registro, ri.fonte(projeto))
+    else:
+        registro = mmod.com_origem_solidworks(
+            registro, projeto, elemento="Emendas dos pilares do modelo"
+        )
     botao_registrar_calculo(
-        mmod.com_origem_solidworks(
-            edm.registro_das_emendas(verificadas, padrao, estados),
-            obter_projeto_ativo() or {},
-            elemento="Emendas dos pilares do modelo",
-        ),
+        registro,
         key="registrar_emendas_do_modelo",
         rotulo="Registrar todas as emendas no projeto ativo",
         identificar_peca=False,
