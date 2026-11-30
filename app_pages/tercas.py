@@ -12,6 +12,7 @@ from components.tercas_help import AJUDA
 from components.ui import cabecalho_pagina, configurar_pagina
 from core import desenho_tercas as desenho
 from core import tercas as tc
+from core.verificacao_modulo import com_desenhos
 
 configurar_pagina("Terças e travessas", ":material/roofing:")
 cabecalho_pagina(
@@ -100,7 +101,7 @@ with st.container(border=True):
     mostrar_figura(svg_da_cena(desenho.secao(entrada)))
 mostrar_resultado(r.grupos, avisos=r.avisos)
 memorial_e_registro(
-    tc.registro(r),
+    com_desenhos(tc.registro(r), [desenho.secao(entrada)]),
     prefixo="tc_",
     arquivo="memorial_terca",
     rotulo_registrar="Registrar a terça no projeto ativo",

@@ -8,8 +8,8 @@ AJUDA: dict[str, str] = {
     ),
     "tipo_parafusada": (
         "Qual ligação parafusada calcular: a chapa simples ou a dupla cantoneira que liga uma "
-        "viga em outra viga ou num pilar (NBR 8800), ou a ligação de um perfil dobrado de chapa "
-        "fina (NBR 14762)."
+        "viga em outra viga ou num pilar (NBR 8800), a barra do contraventamento parafusada na "
+        "chapa de nó (NBR 8800), ou a ligação de um perfil dobrado de chapa fina (NBR 14762)."
     ),
     "tipo_soldada": (
         "Qual ligação soldada calcular: um grupo de filetes no plano, a barra (cantoneira ou tala) "
@@ -444,5 +444,44 @@ AJUDA: dict[str, str] = {
     "contato_contorno": (
         "Ligue se a ponta do perfil for faceada (cortada no esquadro e encostada na chapa): aí a "
         "compressão passa pelo contato e só a tração vai para a solda."
+    ),
+    "sec_barra_parafusada": (
+        "A barra do contraventamento (cantoneira ligada por uma aba, cantoneira dupla ou chapa) "
+        "e a chapa de nó onde ela é parafusada."
+    ),
+    "peca_parafusada": (
+        "Cantoneira ligada por uma aba (o caso mais comum do contraventamento) ou chapa chata "
+        "ligada em toda a largura."
+    ),
+    "duas_cantoneiras": (
+        "Ligue para a cantoneira dupla, uma de cada lado da chapa de nó: a força se divide entre "
+        "as duas e cada parafuso trabalha com dois planos de corte."
+    ),
+    "sec_parafusos_barra": (
+        "Os parafusos numa linha só, na direção da força da barra: o diâmetro, o grau, a rosca, o "
+        "passo e as distâncias até as pontas."
+    ),
+    "n_parafusos_barra": (
+        "Quantos parafusos na linha, na direção da força. Use pelo menos dois: com um só, a "
+        "cantoneira não tem comprimento de ligação para o C_t."
+    ),
+    "passo_barra": (
+        "Distância entre os centros de dois parafusos vizinhos na linha, em mm (3 diâmetros é o "
+        "usual)."
+    ),
+    "borda_barra": (
+        "Distância do centro do parafuso mais perto da ponta da barra até essa ponta, em mm."
+    ),
+    "borda_no_barra": (
+        "Distância do centro do parafuso mais afastado até a borda da chapa de nó, na direção da "
+        "força, em mm."
+    ),
+    "gabarito_barra": (
+        "Distância da linha de parafusos ao dorso da cantoneira (ou à borda da chapa), em mm. O "
+        "que sobra até a borda livre da aba entra no colapso por rasgamento."
+    ),
+    "sec_esforcos_parafusada": (
+        "As forças de cálculo na barra. A ligação é verificada para a maior delas, com o mínimo de "
+        "45 kN quando ligado; com compressão, a chapa de nó também é verificada à flambagem."
     ),
 }

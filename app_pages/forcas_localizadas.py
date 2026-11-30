@@ -14,6 +14,7 @@ from components.ui import cabecalho_pagina, configurar_pagina
 from core import desenho_forcas_localizadas as desenho
 from core import forcas_localizadas as fl
 from core import perfil_i as pi
+from core.verificacao_modulo import com_desenhos
 
 configurar_pagina("Forças localizadas na alma", ":material/vertical_align_bottom:")
 cabecalho_pagina(
@@ -139,7 +140,7 @@ with st.container(border=True):
         mostrar_figura(svg_da_cena(desenho.detalhe(entrada, forca)))
 mostrar_resultado(r.grupos, avisos=r.avisos)
 memorial_e_registro(
-    fl.registro(r),
+    com_desenhos(fl.registro(r), [desenho.detalhe(entrada, f) for f in entrada.forcas]),
     prefixo="fl_",
     arquivo="memorial_forcas_localizadas",
     rotulo_registrar="Registrar a verificação no projeto ativo",

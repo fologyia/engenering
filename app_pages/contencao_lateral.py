@@ -13,6 +13,7 @@ from components.ui import cabecalho_pagina, configurar_pagina
 from core import contencao_lateral as cl
 from core import desenho_contencao_lateral as desenho
 from core import perfil_i as pi
+from core.verificacao_modulo import com_desenhos
 
 configurar_pagina("Contenção lateral (travamentos)", ":material/fence:")
 cabecalho_pagina(
@@ -141,7 +142,7 @@ with st.container(border=True):
     mostrar_figura(svg_da_cena(desenho.esquema(entrada)))
 mostrar_resultado(r.grupos, avisos=r.avisos)
 memorial_e_registro(
-    cl.registro(r),
+    com_desenhos(cl.registro(r), [desenho.esquema(entrada)]),
     prefixo="cl_",
     arquivo="memorial_contencao_lateral",
     rotulo_registrar="Registrar a contenção no projeto ativo",

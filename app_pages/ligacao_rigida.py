@@ -17,6 +17,7 @@ from components.ui import cabecalho_pagina, configurar_pagina
 from core import desenho_ligacao_rigida as desenho
 from core import ligacao_rigida as lr
 from core import perfil_i as pi
+from core.verificacao_modulo import com_desenhos
 
 configurar_pagina("Ligação rígida viga–pilar", ":material/join_inner:")
 cabecalho_pagina(
@@ -167,7 +168,10 @@ with st.container(border=True):
     mostrar_figura(svg_da_cena(desenho.vista_chapa(entrada)))
 mostrar_resultado(r.grupos, avisos=r.avisos)
 memorial_e_registro(
-    robot_ui.registro("lr_robot", lr.registro(r), {"lr_M": M, "lr_V": V}),
+    com_desenhos(
+        robot_ui.registro("lr_robot", lr.registro(r), {"lr_M": M, "lr_V": V}),
+        [desenho.vista_chapa(entrada)],
+    ),
     prefixo="lr_",
     arquivo="memorial_ligacao_rigida",
     rotulo_registrar="Registrar a ligação no projeto ativo",

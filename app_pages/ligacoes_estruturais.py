@@ -14,6 +14,7 @@ from components.ui import cabecalho_pagina, configurar_pagina
 from components.verification_table import mostrar_verificacoes_resumidas, texto_markdown
 from core import bolted_connection as bc
 from core import cantoneiras as ct
+from core import ligacao_barra_parafusada as lbp
 from core import ligacao_contorno as lc
 from core import ligacoes as lg
 from core import ligacoes_soldadas as ls
@@ -58,6 +59,7 @@ TIPOS_PARAFUSADOS = {
     lg.CHAPA_SIMPLES: "Chapa simples (viga–viga e viga–pilar)",
     lg.CANTONEIRA_DUPLA: "Dupla cantoneira (viga–viga e viga–pilar)",
     lg.PERFIL_FRIO: "Perfil formado a frio (NBR 14762)",
+    lg.BARRA_PARAFUSADA: "Barra parafusada na chapa de nó (contraventamento)",
 }
 TIPOS_SOLDADOS = {
     lg.SOLDA: "Grupo de filetes no plano",
@@ -73,6 +75,7 @@ PERFIS_FRIOS = [
 ]
 PADRAO_CHAPA = lg.EntradaChapaSimples()
 PADRAO_CANT = lg.EntradaCantoneiraDupla()
+PADRAO_BARRA_PARAFUSADA = lbp.EntradaBarraParafusada()
 PADRAO_FRIO = lg.EntradaPerfilFrio()
 PADRAO_SOLDA = lg.EntradaSolda()
 PADRAO_BARRA = ls.EntradaBarraSoldada()
@@ -1244,6 +1247,168 @@ elif tipo == lg.PERFIL_NO_CONTORNO:
         my_sd_kNm=float(my_k),
         t_sd_kNm=float(t_k),
         contato=bool(contato_k),
+    )
+elif tipo == lg.BARRA_PARAFUSADA:
+    BP = PADRAO_BARRA_PARAFUSADA
+    with st.container(border=True), secao_protegida("1. A barra e a chapa de nó"):
+        st.subheader("1. A barra e a chapa de nó", help=AJUDA["sec_barra_parafusada"])
+        colunas = iter(st.columns(4))
+        normas_bp = list(lbp.NORMAS)
+        norma_bp = next(colunas).selectbox(
+            "Norma", normas_bp, format_func=sd.NORMAS_ROTULOS.get, key="lig_bp_norma",
+            persist_state="session", help=AJUDA["norma"],
+        )  # fmt: skip
+        pecas_bp = list(lbp.PECAS)
+        peca_bp = next(colunas).selectbox(
+            "A barra", pecas_bp, format_func=lbp.PECAS.get, key="lig_bp_peca",
+            persist_state="session", help=AJUDA["peca_parafusada"],
+        )  # fmt: skip
+        cant_bp = peca_bp == lbp.PECA_CANTONEIRA
+        if cant_bp:
+            cantoneira_bp = next(colunas).selectbox(
+                "Cantoneira", CANTONEIRAS, index=_indice(CANTONEIRAS, BP.cantoneira),
+                key="lig_bp_cant", persist_state="session", help=AJUDA["cantoneira_barra"],
+            )  # fmt: skip
+            largura_bp = _valor("lig_bp_larg", BP.largura_mm)
+            t_bp = _valor("lig_bp_t", BP.t_peca_mm)
+        else:
+            cantoneira_bp = _valor("lig_bp_cant", BP.cantoneira)
+            largura_bp = next(colunas).number_input(
+                "Largura da chapa (mm)", 5.0, 1000.0, BP.largura_mm, 5.0, key="lig_bp_larg",
+                persist_state="session", help=AJUDA["largura_barra"],
+            )  # fmt: skip
+            t_bp = st.number_input(
+                "Espessura da chapa (mm)", 1.0, 100.0, BP.t_peca_mm, 0.5, key="lig_bp_t",
+                persist_state="session", help=AJUDA["t_barra"],
+            )  # fmt: skip
+        acos_bp = list(bc.ACOS)
+        aco_bp = next(colunas).selectbox(
+            "Aço da barra", acos_bp, index=_indice(acos_bp, BP.aco_peca), key="lig_bp_aco",
+            persist_state="session", help=AJUDA["aco_barra"],
+        )  # fmt: skip
+        c = st.columns(4)
+        duas_bp = (
+            c[0].toggle(
+                "Cantoneira dupla (uma de cada lado)",
+                key="lig_bp_duas",
+                persist_state="session",
+                help=AJUDA["duas_cantoneiras"],
+            )  # fmt: skip
+            if cant_bp
+            else False
+        )
+        t_no_bp = c[1].number_input(
+            "Espessura da chapa de nó (mm)", 1.0, 100.0, BP.t_no_mm, 0.5, key="lig_bp_tno",
+            persist_state="session", help=AJUDA["t_no"],
+        )  # fmt: skip
+        aco_no_bp = c[2].selectbox(
+            "Aço da chapa de nó", acos_bp, index=_indice(acos_bp, BP.aco_no), key="lig_bp_aco_no",
+            persist_state="session", help=AJUDA["aco_no"],
+        )  # fmt: skip
+        largura_no_bp = c[3].number_input(
+            "Largura da chapa de nó na seção de Whitmore (mm)", 0.0, 3000.0, BP.largura_no_mm,
+            5.0, key="lig_bp_larg_no", persist_state="session", help=AJUDA["largura_no"],
+        )  # fmt: skip
+    with st.container(border=True), secao_protegida("2. Os parafusos"):
+        st.subheader("2. Os parafusos", help=AJUDA["sec_parafusos_barra"])
+        c = st.columns(4)
+        designacoes_bp = list(bc.PARAFUSOS)
+        parafuso_bp = c[0].selectbox(
+            "Parafuso", designacoes_bp, index=_indice(designacoes_bp, BP.parafuso),
+            key="lig_bp_paraf", persist_state="session", help=AJUDA["parafuso"],
+        )  # fmt: skip
+        graus_bp = list(bc.GRAUS)
+        grau_bp = c[1].selectbox(
+            "Grau", graus_bp, index=_indice(graus_bp, BP.grau), key="lig_bp_grau",
+            persist_state="session", help=AJUDA["grau"],
+        )  # fmt: skip
+        rosca_bp = c[2].toggle(
+            "Rosca no plano de corte", value=BP.rosca_no_plano, key="lig_bp_rosca",
+            persist_state="session", help=AJUDA["rosca"],
+        )  # fmt: skip
+        broca_bp = c[3].toggle(
+            "Furo feito com broca", key="lig_bp_broca", persist_state="session",
+            help=AJUDA["furo_broca"],
+        )  # fmt: skip
+        c = st.columns(5)
+        n_bp = c[0].number_input(
+            "Parafusos na linha", 1, 12, BP.n_parafusos, 1, key="lig_bp_n",
+            persist_state="session", help=AJUDA["n_parafusos_barra"],
+        )  # fmt: skip
+        passo_bp = c[1].number_input(
+            "Passo s (mm)", 10.0, 500.0, BP.passo_mm, 5.0, key="lig_bp_passo",
+            persist_state="session", help=AJUDA["passo_barra"],
+        )  # fmt: skip
+        borda_b_bp = c[2].number_input(
+            "Ponta da barra (mm)", 5.0, 300.0, BP.borda_barra_mm, 1.0, key="lig_bp_borda_b",
+            persist_state="session", help=AJUDA["borda_barra"],
+        )  # fmt: skip
+        borda_n_bp = c[3].number_input(
+            "Borda da chapa de nó (mm)", 5.0, 300.0, BP.borda_no_mm, 1.0, key="lig_bp_borda_n",
+            persist_state="session", help=AJUDA["borda_no_barra"],
+        )  # fmt: skip
+        gabarito_bp = c[4].number_input(
+            "Gabarito g (mm)", 5.0, 300.0, BP.gabarito_mm, 1.0, key="lig_bp_g",
+            persist_state="session", help=AJUDA["gabarito_barra"],
+        )  # fmt: skip
+    with st.container(border=True), secao_protegida("3. Os esforços"):
+        st.subheader("3. Os esforços", help=AJUDA["sec_esforcos_parafusada"])
+        c = st.columns(3)
+        n_t_bp = c[0].number_input(
+            "Tração N_t,Sd (kN)", 0.0, 20000.0, BP.n_t_sd_kN, 1.0, key="lig_bp_nt",
+            persist_state="session", help=AJUDA["n_t_barra"],
+        )  # fmt: skip
+        n_c_bp = c[1].number_input(
+            "Compressão N_c,Sd (kN)", 0.0, 20000.0, BP.n_c_sd_kN, 1.0, key="lig_bp_nc",
+            persist_state="session", help=AJUDA["n_c_barra"],
+        )  # fmt: skip
+        minimo_bp = c[2].toggle(
+            "Força mínima de 45 kN", value=BP.minimo_45kN, key="lig_bp_min",
+            persist_state="session", help=AJUDA["minimo_45"],
+        )  # fmt: skip
+        c = st.columns(3)
+        if n_c_bp > 0:
+            k_no_bp = c[0].number_input(
+                "K da chapa de nó", 0.5, 3.0, BP.k_no, 0.05, key="lig_bp_k",
+                persist_state="session", help=AJUDA["k_no"],
+            )  # fmt: skip
+            l_livre_bp = c[1].number_input(
+                "Comprimento livre da chapa de nó (mm)", 1.0, 3000.0, BP.l_livre_no_mm, 5.0,
+                key="lig_bp_lliv", persist_state="session", help=AJUDA["l_livre_no"],
+            )  # fmt: skip
+        else:
+            k_no_bp = _valor("lig_bp_k", BP.k_no)
+            l_livre_bp = _valor("lig_bp_lliv", BP.l_livre_no_mm)
+        theta_bp = c[2].number_input(
+            "Ângulo θ entre a barra e o apoio (°)", 1.0, 90.0, BP.theta_graus, 1.0,
+            key="lig_bp_theta", persist_state="session", help=AJUDA["theta"],
+        )  # fmt: skip
+    entrada = lbp.EntradaBarraParafusada(
+        norma=str(norma_bp),
+        peca=str(peca_bp),
+        cantoneira=str(cantoneira_bp),
+        largura_mm=float(largura_bp),  # type: ignore[arg-type]
+        t_peca_mm=float(t_bp),  # type: ignore[arg-type]
+        aco_peca=str(aco_bp),
+        duas_pecas=bool(duas_bp),
+        t_no_mm=float(t_no_bp),
+        aco_no=str(aco_no_bp),
+        largura_no_mm=float(largura_no_bp),
+        parafuso=str(parafuso_bp),
+        grau=str(grau_bp),
+        rosca_no_plano=bool(rosca_bp),
+        furo_de_broca=bool(broca_bp),
+        n_parafusos=int(n_bp),
+        passo_mm=float(passo_bp),
+        borda_barra_mm=float(borda_b_bp),
+        borda_no_mm=float(borda_n_bp),
+        gabarito_mm=float(gabarito_bp),
+        n_t_sd_kN=float(n_t_bp),
+        n_c_sd_kN=float(n_c_bp),
+        k_no=float(k_no_bp),  # type: ignore[arg-type]
+        l_livre_no_mm=float(l_livre_bp),  # type: ignore[arg-type]
+        minimo_45kN=bool(minimo_bp),
+        theta_graus=float(theta_bp),
     )
 else:
     T = PADRAO_T

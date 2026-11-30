@@ -2,16 +2,17 @@
 
 from __future__ import annotations
 
-import pandas as pd
 import streamlit as st
 
 from components.croquis_de_referencia import mostrar_croqui_de_referencia
+from components.figuras import mostrar_figura
 from components.incendio_help import AJUDA
 from components.pagina_padrao import Campos, memorial_e_registro, mostrar_resultado
 from components.robustez import secao_protegida
 from components.ui import cabecalho_pagina, configurar_pagina
 from core import incendio as inc
 from core import perfil_i as pi
+from core.record_charts import graficos_do_incendio
 
 configurar_pagina("Estrutura em incêndio", ":material/local_fire_department:")
 cabecalho_pagina(
@@ -113,17 +114,16 @@ with st.container(border=True), secao_protegida("Temperaturas"):
     c[0].metric("Temperatura do aço", f"{r.theta:.0f} °C", help=AJUDA["res_temperatura"])
     c[1].metric("k_y,θ", pi.numero(r.ky, 3), help=AJUDA["res_ky"])
     c[2].metric("u/A", f"{pi.numero(r.u_A, 1)} m⁻¹", help=AJUDA["res_massividade"])
-    if r.curva:
-        st.line_chart(
-            pd.DataFrame(r.curva, columns=["Tempo (min)", "Gases (°C)", "Aço (°C)"]).set_index(
-                "Tempo (min)"
-            ),
-            height=260,
-        )
+    # Os mesmos gráficos do memorial (core.record_charts): a página e o Word mostram a mesma figura.
+    registro_inc = inc.registro(r)
+    for figura, _largura in graficos_do_incendio(
+        registro_inc["resultados"].get("grafico_incendio")
+    ):
+        mostrar_figura(figura)
 
 mostrar_resultado(r.grupos, avisos=r.avisos)
 memorial_e_registro(
-    inc.registro(r),
+    registro_inc,
     prefixo="inc_",
     arquivo="memorial_incendio",
     rotulo_registrar="Registrar a verificação de incêndio no projeto ativo",

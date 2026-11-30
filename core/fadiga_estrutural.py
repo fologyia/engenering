@@ -345,7 +345,30 @@ def registro(r: ResultadoFadiga) -> dict[str, Any]:
         premissas=list(r.avisos),
         referencias=REFERENCIAS,
         objeto="A estrutura",
+        resultados_extras={"grafico_fadiga": dados_do_grafico(r)},
     )
+
+
+def dados_do_grafico(r: ResultadoFadiga) -> dict[str, Any]:
+    """O que o gráfico S-N do memorial precisa: N e, de cada detalhe verificado, a categoria, o R
+    das categorias C' e C'' e a faixa Δσ (:func:`core.record_charts.grafico_da_fadiga`)."""
+    e = r.entrada
+    detalhes = []
+    for d in e.detalhes:
+        caso = caso_pelo_rotulo(d.caso)
+        cat = caso.categoria
+        R = fator_r_pjp(d.tp, d.dois_a, d.w) if cat == "C'" else 1.0
+        R = fator_r_fil(d.tp, d.w) if cat == "C''" else R
+        detalhes.append(
+            {
+                "nome": d.nome,
+                "categoria": cat,
+                "R": round(R, 4),
+                "delta": round(d.sigma_max - d.sigma_min, 3),
+                "verificado": e.N >= CICLOS_DISPENSA and (caso.cisalhamento or d.sigma_max > 0),
+            }
+        )
+    return {"N": e.N, "detalhes": detalhes}
 
 
 def com(e: EntradaFadiga, **mudancas: Any) -> EntradaFadiga:

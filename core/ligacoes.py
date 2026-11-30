@@ -1539,8 +1539,13 @@ def _chamada(
     d.text((x, y), str(numero), fill=cor, font=_fonte(12 * _ESC), anchor="mm")
 
 
-def figura_chapa_simples(e: EntradaChapaSimples) -> ImagemDiagrama:
-    """Vista lateral da ligação: ponta da viga apoiada, recorte, chapa, furos e solda."""
+def figura_chapa_simples(
+    e: EntradaChapaSimples, *, com_solda: bool = True, rotulo_da_chapa: str = ""
+) -> ImagemDiagrama:
+    """Vista lateral da ligação: ponta da viga apoiada, recorte, chapa, furos e solda.
+
+    ``com_solda`` desligado (a dupla cantoneira usa a mesma vista): a aba fica parafusada no
+    apoio, sem o filete; ``rotulo_da_chapa`` escreve o que a chapa representa."""
     perfil = sc.obter_perfil(e.perfil)
     d, tf = perfil.altura_mm, perfil.espessura_mesa_mm
     largura_px, altura_px = 900, 560
@@ -1609,11 +1614,15 @@ def figura_chapa_simples(e: EntradaChapaSimples) -> ImagemDiagrama:
     a0, a1 = p(0, y_chapa), p(0, y_chapa + hp)
     passo = 6 * _ESC
     y_solda = float(a0[1])
-    while y_solda < a1[1]:
+    while com_solda and y_solda < a1[1]:
         dr.polygon(
             [(a0[0], y_solda), (a0[0] + 7 * _ESC, y_solda), (a0[0], y_solda + passo)], fill=_SOLDA
         )
         y_solda += passo
+    if rotulo_da_chapa:
+        cx, cy = p(e.largura_chapa_mm / 2, y_chapa + hp)
+        dr.text((cx, cy - 10 * _ESC), rotulo_da_chapa, fill=_COTA, font=_fonte(10 * _ESC),
+                anchor="mb")  # fmt: skip
     # cotas
     x_cota = p(e.largura_chapa_mm, 0)[0] + 30 * _ESC
     _cota_vertical(dr, p(-30, 0)[0], p(0, y_chapa)[1], p(0, y_chapa + hp)[1], f"{_n(hp, 0)}")
@@ -1654,19 +1663,20 @@ def figura_chapa_simples(e: EntradaChapaSimples) -> ImagemDiagrama:
             p(x0 + rec_c, 0)[0],
             f"recorte {_n(rec_c, 0)} × {_n(rec_h, 0)}",
         )
-    # força
+    # força: com recorte, a seta começa no topo da viga, abaixo da cota do recorte
     fx, fy = p(x_furo, y_chapa - 10)
-    dr.line([(fx, fy - 60 * _ESC), (fx, fy - 8 * _ESC)], fill=_FORCA, width=3 * _ESC)
+    inicio = max(fy - 60 * _ESC, p(0, 0)[1] - 4 * _ESC) if e.recorte else fy - 60 * _ESC
+    dr.line([(fx, inicio), (fx, fy - 8 * _ESC)], fill=_FORCA, width=3 * _ESC)
     dr.polygon(
         [(fx, fy - 4 * _ESC), (fx - 7 * _ESC, fy - 18 * _ESC), (fx + 7 * _ESC, fy - 18 * _ESC)],
         fill=_FORCA,
     )
     dr.text(
-        (fx - 10 * _ESC, fy - 30 * _ESC),
+        (fx + 10 * _ESC, (inicio + fy) / 2),
         f"V_Sd = {_n(e.v_sd_kN, 1)} kN",
         fill=_FORCA,
         font=fonte,
-        anchor="rm",
+        anchor="lm",
     )
     titulo = "Ligação flexível por chapa simples (vista lateral)"
     dr.text((18 * _ESC, 14 * _ESC), titulo, fill=_TEXTO, font=_fonte(16 * _ESC))
@@ -1687,8 +1697,68 @@ def figura_chapa_simples(e: EntradaChapaSimples) -> ImagemDiagrama:
     return figura_final(imagem, titulo, legenda)
 
 
+def _planta_cantoneira_dupla(e: EntradaCantoneiraDupla, altura_px: int) -> Image.Image:
+    """Planta (corte A-A): o apoio, a alma da viga e as duas cantoneiras, uma de cada lado, com
+    os parafusos da alma (corte duplo) e os do apoio (corte simples)."""
+    from core import cantoneiras as ct
+
+    cant = ct.obter_cantoneira(e.cantoneira)
+    b, t = cant.b_mm, cant.t_mm
+    tw = sc.obter_perfil(e.perfil).espessura_alma_mm
+    d_b = float(bc.dados_parafuso(e.parafuso)["d_b"])
+    largura_px = 520
+    imagem = Image.new("RGB", (largura_px * _ESC, altura_px * _ESC), "#ffffff")
+    dr = ImageDraw.Draw(imagem)
+    meia = tw / 2 + t + b  # do eixo da alma até a ponta da aba no apoio
+    extensao = max(b + 120.0, 2.2 * b)
+    t_apoio = max(e.t_apoio_mm, 6.0)
+    esc = min((largura_px - 150) / (t_apoio + extensao), (altura_px - 190) / (2 * meia + 40))
+    esc *= _ESC
+    x0, y0 = 70 * _ESC + t_apoio * esc, (altura_px / 2 + 20) * _ESC
+
+    def q(x: float, y: float) -> tuple[float, float]:  # x da face do apoio, y do eixo da alma
+        return (x0 + x * esc, y0 - y * esc)
+
+    # apoio (alma da viga principal ou mesa do pilar), hachurado
+    dr.rectangle([q(-t_apoio, meia + 30), q(0, -meia - 30)], fill="#e2e8f0", outline=_LINHA,
+                 width=2 * _ESC)  # fmt: skip
+    # alma da viga apoiada (começa a 12 mm do apoio)
+    dr.rectangle([q(12, tw / 2), q(extensao, -tw / 2)], fill=_ALMA, outline=_LINHA, width=2 * _ESC)
+    for lado in (1.0, -1.0):
+        # aba na alma (paralela à alma) e aba no apoio (encostada na face)
+        y_int, y_ext = lado * tw / 2, lado * (tw / 2 + t)
+        dr.rectangle([q(0, max(y_int, y_ext)), q(b, min(y_int, y_ext))], fill=_CHAPA,
+                     outline=_LINHA, width=2 * _ESC)  # fmt: skip
+        y_ponta = lado * (tw / 2 + b)
+        dr.rectangle([q(0, max(y_int, y_ponta)), q(t, min(y_int, y_ponta))], fill=_CHAPA,
+                     outline=_LINHA, width=2 * _ESC)  # fmt: skip
+        # parafuso no apoio: atravessa a aba e o apoio, a gabarito_apoio da quina
+        y_p = lado * (tw / 2 + t + e.gabarito_apoio_mm)
+        dr.rectangle([q(-t_apoio - 6, y_p + d_b / 2), q(t + 6, y_p - d_b / 2)], fill="#475569")
+    # parafuso da alma: atravessa as duas abas e a alma (corte duplo)
+    x_p = e.gabarito_alma_mm
+    dr.rectangle([q(x_p - d_b / 2, tw / 2 + t + 6), q(x_p + d_b / 2, -tw / 2 - t - 6)],
+                 fill="#475569")  # fmt: skip
+    fonte = _fonte(11 * _ESC)
+    # cotas
+    y_c = q(0, -meia - 30)[1] + 24 * _ESC
+    _cota_horizontal(dr, y_c, q(0, 0)[0], q(x_p, 0)[0], f"{_n(x_p, 0)}")
+    _cota_vertical(dr, q(extensao, 0)[0] - 30 * _ESC, q(0, tw / 2 + t)[1],
+                   q(0, tw / 2 + t + e.gabarito_apoio_mm)[1], f"{_n(e.gabarito_apoio_mm, 0)}")  # fmt: skip
+    dr.text(q(extensao / 2 + 30, tw / 2 + 4), "alma da viga", fill=_COTA, font=fonte, anchor="ld")
+    dr.text(q(-t_apoio / 2, meia + 34), "apoio", fill=_COTA, font=fonte, anchor="md")
+    dr.text(q(b + 8, tw / 2 + t + 6), e.cantoneira, fill=_COTA, font=fonte, anchor="ld")
+    dr.text((18 * _ESC, 14 * _ESC), "Planta (corte A-A)", fill=_TEXTO, font=_fonte(16 * _ESC))
+    dr.text((18 * _ESC, 38 * _ESC), "Duas cantoneiras, uma de cada lado da alma. Cotas em mm.",
+            fill=_COTA, font=_fonte(11 * _ESC))  # fmt: skip
+    return imagem
+
+
 def figura_cantoneira_dupla(e: EntradaCantoneiraDupla) -> ImagemDiagrama:
-    """Vista lateral: a ponta da viga com a cantoneira (aba na alma), os furos e o apoio."""
+    """A vista lateral (a ponta da viga com a aba na alma, os furos e o apoio, sem solda) e a
+    planta (corte A-A) com as duas cantoneiras, lado a lado."""
+    from io import BytesIO
+
     from core import cantoneiras as ct
 
     aba = ct.obter_cantoneira(e.cantoneira).b_mm
@@ -1710,23 +1780,40 @@ def figura_cantoneira_dupla(e: EntradaCantoneiraDupla) -> ImagemDiagrama:
         t_chapa_mm=ct.obter_cantoneira(e.cantoneira).t_mm,
         v_sd_kN=e.v_sd_kN,
     )
-    base = figura_chapa_simples(como_chapa)
-    titulo = "Ligação flexível por dupla cantoneira (vista lateral)"
-    legenda = (
-        f"Duas cantoneiras {e.cantoneira} ({e.aco_cantoneira}) de {_n(e.comprimento_mm, 0)} mm, "
-        f"{e.n_parafusos} parafusos {e.parafuso} {e.grau} em corte duplo na alma da {e.perfil} e "
-        f"{2 * e.n_parafusos} em corte simples no apoio; a aba aparece na posição da chapa (sem "
-        "solda)."
+    lateral = figura_chapa_simples(como_chapa, com_solda=False, rotulo_da_chapa="aba na alma")
+    with Image.open(BytesIO(lateral.png)) as aberta:
+        vista = aberta.convert("RGB")
+    planta = _planta_cantoneira_dupla(e, vista.height // _ESC)
+    junto = Image.new("RGB", (vista.width + planta.width, vista.height), "#ffffff")
+    junto.paste(vista, (0, 0))
+    junto.paste(planta, (vista.width, 0))
+    dr = ImageDraw.Draw(junto)
+    dr.rectangle([0, 0, vista.width, 50 * _ESC], fill="#ffffff")
+    dr.text((18 * _ESC, 14 * _ESC), "Ligação flexível por dupla cantoneira (vista lateral)",
+            fill=_TEXTO, font=_fonte(16 * _ESC))  # fmt: skip
+    dr.text(
+        (18 * _ESC, 38 * _ESC),
+        f"{e.perfil}; 2 × {e.cantoneira} × {_n(e.comprimento_mm, 0)} mm; {e.n_parafusos} × "
+        f"{e.parafuso} {e.grau} na alma e {2 * e.n_parafusos} no apoio. Cotas em mm.",
+        fill=_COTA,
+        font=_fonte(11 * _ESC),
     )
-    return ImagemDiagrama(titulo, legenda, base.png, base.largura_px, base.altura_px)
+    titulo = "Ligação flexível por dupla cantoneira"
+    legenda = (
+        f"Duas cantoneiras {e.cantoneira} ({e.aco_cantoneira}) de {_n(e.comprimento_mm, 0)} mm: "
+        f"{e.n_parafusos} parafusos {e.parafuso} {e.grau} em corte duplo na alma da {e.perfil} e "
+        f"{2 * e.n_parafusos} em corte simples no apoio. À esquerda, a vista lateral (a aba na "
+        "alma); à direita, a planta com as duas cantoneiras."
+    )
+    return figura_final(junto, titulo, legenda)
 
 
 def figura_perfil_frio(e: EntradaPerfilFrio) -> ImagemDiagrama:
-    """A alma do perfil com a grade de parafusos, as bordas e as forças."""
-    largura_px, altura_px = 900, 420
+    """A alma do perfil com a grade de parafusos, as bordas e as forças, e o corte à direita."""
+    largura_px, altura_px = 1060, 420
     comprimento = e.borda_mm + (e.n_por_linha - 1) * e.passo_mm + 160
     altura = 2 * e.borda_lateral_mm + (e.n_linhas - 1) * e.gabarito_mm
-    esc = min((largura_px - 260) / comprimento, (altura_px - 170) / altura) * _ESC
+    esc = min((largura_px - 420) / comprimento, (altura_px - 170) / altura) * _ESC
     imagem = Image.new("RGB", (largura_px * _ESC, altura_px * _ESC), "#ffffff")
     dr = ImageDraw.Draw(imagem)
     x0, y0 = 120 * _ESC, 110 * _ESC
@@ -1734,12 +1821,23 @@ def figura_perfil_frio(e: EntradaPerfilFrio) -> ImagemDiagrama:
     def p(x: float, y: float) -> tuple[float, float]:
         return (x0 + x * esc, y0 + y * esc)
 
-    dr.rectangle([p(0, 0), p(comprimento, altura)], fill=_ALMA, outline=_LINHA, width=2 * _ESC)
+    # A chapa (atrás) e a alma do perfil por cima, meio transparente: as duas aparecem.
     dr.rectangle(
         [p(-40, -10), p(e.borda_mm + (e.n_por_linha - 1) * e.passo_mm + 30, altura + 10)],
+        fill=_CHAPA_AZUL,
         outline=_LINHA,
         width=2 * _ESC,
     )
+    transparente = ImageDraw.Draw(imagem, "RGBA")
+    transparente.rectangle([p(0, 0), p(comprimento, altura)], fill=(241, 245, 249, 190),
+                           outline=_LINHA, width=2 * _ESC)  # fmt: skip
+    for y in (0.0, altura):  # as mesas do perfil, de topo
+        dr.line([p(0, y), p(comprimento, y)], fill=_LINHA, width=4 * _ESC)
+    fonte_rotulo = _fonte(11 * _ESC)
+    dr.text(p(-36, altura + 4), f"chapa t = {_n(e.t_chapa_mm, 2)} mm", fill=_COTA,
+            font=fonte_rotulo, anchor="lt")  # fmt: skip
+    dr.text(p(comprimento - 6, -4), f"alma do perfil {e.perfil}", fill=_COTA, font=fonte_rotulo,
+            anchor="rb")  # fmt: skip
     d = float(bc.dados_parafuso(e.parafuso)["d_b"])
     raio = max(d / 2 * esc, 4 * _ESC)
     for i in range(e.n_por_linha):
@@ -1798,6 +1896,7 @@ def figura_perfil_frio(e: EntradaPerfilFrio) -> ImagemDiagrama:
             font=fonte,
             anchor="lm",
         )
+    _corte_perfil_frio(dr, e, (largura_px - 110) * _ESC, 130 * _ESC)
     titulo = "Ligação parafusada em perfil formado a frio (alma)"
     dr.text((18 * _ESC, 14 * _ESC), titulo, fill=_TEXTO, font=_fonte(16 * _ESC))
     dr.text(
@@ -1811,6 +1910,36 @@ def figura_perfil_frio(e: EntradaPerfilFrio) -> ImagemDiagrama:
         f"perfil, borda e = {_n(e.borda_mm, 0)} mm, lateral e₁ = {_n(e.borda_lateral_mm, 0)} mm."
     )
     return figura_final(imagem, titulo, legenda)
+
+
+def _corte_perfil_frio(dr: ImageDraw.ImageDraw, e: EntradaPerfilFrio, x: float, y: float) -> None:
+    """O corte transversal (canto superior direito): o perfil C com a chapa encostada na alma e o
+    parafuso atravessando as duas — quem lê vê qual é a peça e qual é a chapa."""
+    try:
+        perfil = sc.obter_perfil(e.perfil)
+        h, bf = perfil.altura_mm, perfil.largura_mm
+    except (KeyError, ValueError):
+        h, bf = 150.0, 50.0
+    esc = 90 * _ESC / max(h, 1.0)
+    t = max(2 * _ESC, (e.t_perfil_mm or 2.0) * esc)
+    tc = max(3 * _ESC, e.t_chapa_mm * esc)
+    alto, largo = h * esc, bf * esc
+    # alma vertical em x, mesas para a direita, enrijecedores para baixo/cima
+    dr.rectangle([x, y, x + t, y + alto], fill=_LINHA)
+    dr.rectangle([x, y, x + largo, y + t], fill=_LINHA)
+    dr.rectangle([x, y + alto - t, x + largo, y + alto], fill=_LINHA)
+    dr.rectangle([x + largo - t, y, x + largo, y + 0.25 * alto], fill=_LINHA)
+    dr.rectangle([x + largo - t, y + 0.75 * alto, x + largo, y + alto], fill=_LINHA)
+    dr.rectangle([x - tc, y - 8 * _ESC, x, y + alto + 8 * _ESC], fill=_CHAPA_AZUL, outline=_LINHA,
+                 width=_ESC)  # fmt: skip
+    d_b = float(bc.dados_parafuso(e.parafuso)["d_b"]) * esc
+    meio = y + alto / 2
+    dr.rectangle([x - tc - 6 * _ESC, meio - d_b / 2, x + t + 6 * _ESC, meio + d_b / 2],
+                 fill="#475569")  # fmt: skip
+    fonte = _fonte(10 * _ESC)
+    dr.text((x + largo / 2, y - 12 * _ESC), "corte", fill=_COTA, font=fonte, anchor="md")
+    dr.text((x - tc - 4 * _ESC, y + alto + 12 * _ESC), "chapa", fill=_COTA, font=fonte, anchor="rt")
+    dr.text((x + largo, y + alto + 12 * _ESC), "perfil", fill=_COTA, font=fonte, anchor="rt")
 
 
 def _momento_px(
@@ -1961,6 +2090,9 @@ BARRA_SOLDADA = "barra_soldada"
 TIPOS_SOLDADOS = (CHAPA_NO_APOIO, BARRA_SOLDADA)
 #: O perfil soldado em todo o contorno mora em :mod:`core.ligacao_contorno`.
 PERFIL_NO_CONTORNO = "perfil_no_contorno"
+#: A barra (cantoneira ou chapa) parafusada na chapa de nó mora em
+#: :mod:`core.ligacao_barra_parafusada`.
+BARRA_PARAFUSADA = "barra_parafusada"
 #: As ligações cujo desenho pode girar (só o desenho: o cálculo não muda).
 TIPOS_QUE_GIRAM = (SOLDA, CHAPA_NO_APOIO, BARRA_SOLDADA)
 
@@ -1973,6 +2105,10 @@ _ENTRADAS: dict[str, type] = {
 
 
 def _classe_da_entrada(tipo: str) -> type:
+    if tipo == BARRA_PARAFUSADA:
+        from core import ligacao_barra_parafusada as lbp
+
+        return lbp.EntradaBarraParafusada
     if tipo == PERFIL_NO_CONTORNO:
         from core import ligacao_contorno as lc
 
@@ -1986,6 +2122,10 @@ def _classe_da_entrada(tipo: str) -> type:
 
 def figura(r: ResultadoLigacao, giro_graus: float = 0.0) -> ImagemDiagrama:
     """O desenho da ligação; ``giro_graus`` gira o das soldas (os outros não giram)."""
+    if r.tipo == BARRA_PARAFUSADA:
+        from core import ligacao_barra_parafusada as lbp
+
+        return lbp.figura(r.entrada)
     if r.tipo == PERFIL_NO_CONTORNO:
         from core import ligacao_contorno as lc
 
@@ -2012,6 +2152,34 @@ def figura_gravada(dados: Mapping[str, Any]) -> ImagemDiagrama:
     return figura(ResultadoLigacao(str(dados["tipo"]), "", entrada, ()), giro)
 
 
+def calcular_barra_parafusada(entrada: Any) -> ResultadoLigacao:
+    """A barra parafusada na chapa de nó (:mod:`core.ligacao_barra_parafusada`)."""
+    from core import ligacao_barra_parafusada as lbp
+
+    try:
+        verificacoes = lbp.calcular(entrada)
+    except lbp.LigacaoInvalida as erro:
+        raise LigacaoInvalida(str(erro)) from erro
+    barra = lbp._barra(entrada)
+    pecas = "2 × " if entrada.duas_pecas and entrada.peca == lbp.PECA_CANTONEIRA else ""
+    titulo = (
+        f"Barra parafusada na chapa de nó — {pecas}{barra.nome}, {entrada.n_parafusos} × "
+        f"{entrada.parafuso} {entrada.grau}"
+    )
+    _, bw = lbp.largura_de_whitmore(entrada)
+    return ResultadoLigacao(
+        BARRA_PARAFUSADA,
+        titulo,
+        entrada,
+        tuple(verificacoes),
+        {"largura_de_whitmore_mm": bw},
+        (
+            "A flambagem e a esbeltez da barra ficam com a verificação das barras; aqui, a "
+            "ligação e a chapa de nó.",
+        ),
+    )
+
+
 def calcular(entrada: Any) -> ResultadoLigacao:
     if isinstance(entrada, EntradaChapaSimples):
         return calcular_chapa_simples(entrada)
@@ -2025,6 +2193,8 @@ def calcular(entrada: Any) -> ResultadoLigacao:
         from core import ligacao_contorno as lc
 
         return lc.calcular(entrada)
+    if type(entrada).__name__ == "EntradaBarraParafusada":
+        return calcular_barra_parafusada(entrada)
     from core import ligacoes_soldadas as ls
 
     return ls.calcular(entrada)
@@ -2034,6 +2204,16 @@ def calcular(entrada: Any) -> ResultadoLigacao:
 # Registro
 # =============================================================================================
 _METODO = {
+    BARRA_PARAFUSADA: (
+        "Barra axial (cantoneira simples ou dupla, ou chapa) parafusada na chapa de nó por uma "
+        "linha de parafusos na direção da força: corte dos parafusos (um plano na cantoneira "
+        "simples, dois na dupla) e contato com rasgamento furo a furo na barra e na chapa de nó "
+        "(6.3.3.2 e 6.3.3.3); barra à tração pelo item 5.2 com C_t = 1 − e_c/ℓ_c (5.2.5 c) e "
+        "colapso por rasgamento até a borda livre (6.5.6); chapa de nó na seção de Whitmore (30° a "
+        "partir do parafuso mais afastado) à tração e à compressão (6.5.3 e 6.5.4) e as "
+        "disposições construtivas (6.3.9 a 6.3.12). Força da ligação com o mínimo de 45 kN "
+        "(6.1.5.2)."
+    ),
     CANTONEIRA_DUPLA: (
         "Ligação flexível (rotulada) por duas cantoneiras: a cortante passa da alma da viga aos "
         "parafusos em corte duplo (com o momento V·g), às cantoneiras e aos parafusos no apoio em "
@@ -2078,6 +2258,17 @@ _METODO = {
     ),
 }
 _PREMISSAS = {
+    BARRA_PARAFUSADA: [
+        "Forças iguais em todos os parafusos da linha (ligação concêntrica pela linha de "
+        "gabarito); a excentricidade do centro da cantoneira entra no C_t.",
+        "Cantoneira dupla: as duas peças de costas, uma de cada lado da chapa de nó, com metade da "
+        "força em cada uma e os parafusos em corte duplo.",
+        "Furo-padrão da versão da norma; na área líquida, o furo mais a folga de 2 mm (sem a folga "
+        "quando o furo é feito com broca).",
+        "Compressão da chapa de nó com K·L/r da chapa, r = t/√12, e o comprimento livre "
+        "informado (da última linha de parafusos à solda da chapa).",
+        "A flambagem e a esbeltez da barra ficam com a verificação das barras.",
+    ],
     CANTONEIRA_DUPLA: [
         "Parafusos da alma com o momento V·g (g da face do apoio aos furos), a favor da segurança.",
         "Parafusos do apoio com V/(2n), sem a excentricidade da aba (gabarito curto).",
@@ -2305,7 +2496,7 @@ def grupo_da_verificacao(v: Verificacao) -> str:
     nome = v.nome
     if nome.startswith(PREFIXO_SOLDA_NO_APOIO):
         return GRUPO_SOLDA_NO_APOIO
-    if v.tipo == "limite":
+    if v.tipo == "limite" or nome.startswith(("Espaçamento", "Distância", "Força mínima")):
         return GRUPO_LIMITES
     if nome.startswith("Barra"):
         return GRUPO_BARRA
@@ -2315,7 +2506,9 @@ def grupo_da_verificacao(v: Verificacao) -> str:
         return GRUPO_METAL_BASE
     if nome.startswith(("Solda", "Filete", "Penetração")):
         return GRUPO_SOLDA
-    if nome.startswith(("Parafuso", "Rasgamento", "Esmagamento", "Pressão de contato")):
+    if nome.startswith(
+        ("Parafuso", "Rasgamento", "Esmagamento", "Pressão de contato", "Contato e rasgamento")
+    ):
         return GRUPO_PARAFUSOS
     if nome.startswith(("Alma da viga", "Alma recortada")):
         return GRUPO_VIGA

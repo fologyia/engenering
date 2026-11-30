@@ -333,7 +333,6 @@ def elevacao(est: Estrutura, eixo: int, valor: float) -> bytes | None:
             for b in barras
         ),
         apoios=apoios,
-        legenda=tuple((est.cores[s], s) for s in dict.fromkeys(b.secao for b in barras)),
         eixo_vertical_do_modelo="Z",
     )
     horizontal = 0 if eixo == 1 else 1
@@ -369,7 +368,6 @@ def planta(est: Estrutura, cota: float) -> bytes | None:
             )
             for b in barras
         ),
-        legenda=tuple((est.cores[s], s) for s in dict.fromkeys(b.secao for b in barras)),
         eixo_vertical_do_modelo="Z",
     )
     xs = [p[0] for b in barras for p in (b.inicio, b.fim)]
@@ -488,4 +486,249 @@ def cargas_do_caso(
         elevacao=ISO[1],
         altura=_altura_iso(est),
         perfil_real=False,
+    )
+
+
+# ---------------------------------------------------------------------------------------------
+# Resultados do modelo: aproveitamento, esforços da barra, deformada e bases
+# ---------------------------------------------------------------------------------------------
+def aproveitamento_3d(est: Estrutura, aproveitamento: Mapping[str, float]) -> bytes | None:
+    """Cada barra colorida pelo aproveitamento (escala de 0 ao maior, no mínimo 100 %); as que
+    passam de 100 % levam o número."""
+    if not aproveitamento:
+        return None
+    maior = max(max(aproveitamento.values()), 1.0)
+    barras = []
+    for b in est.barras:
+        valor = aproveitamento.get(b.numero)
+        if valor is None:
+            barras.append(_barra_da_cena(b, cor=COR_APAGADA, perfil_real=False))
+            continue
+        cor = c3.cor_da_escala(min(max(valor / maior, 0.0), 1.0))
+        rotulo = f"{b.numero}: {round(100 * valor)} %" if valor > 1.0 else ""
+        barras.append(_barra_da_cena(b, cor=cor, perfil_real=False, rotulo=rotulo))
+    cena = c3.Cena(
+        barras=tuple(barras),
+        apoios=_apoios(est),
+        escala=c3.EscalaDeCor(0.0, 100 * maior, "%", "Aproveitamento"),
+        eixo_vertical_do_modelo="Z",
+    )
+    return _png(
+        cena,
+        azimute=ISO[0],
+        elevacao=ISO[1],
+        altura=_altura_iso(est),
+        perfil_real=False,
+        rotulos=40,
+    )
+
+
+def deformada(
+    est: Estrutura,
+    deslocamentos_mm: Mapping[str, Sequence[float]],
+    nos: Mapping[str, Sequence[float]],
+    *,
+    rotulo: str = "",
+) -> bytes | None:
+    """A estrutura sem deformar (clara) e a deformada exagerada (azul); o fator de exagero deixa o
+    maior deslocamento com 8 % da maior dimensão da estrutura."""
+    if not deslocamentos_mm:
+        return None
+    (x0, x1), (y0, y1), (z0, z1) = limites(est)
+    tamanho = max(x1 - x0, y1 - y0, z1 - z0, 0.5)
+    maior = max((math.hypot(*u[:3]) for u in deslocamentos_mm.values()), default=0.0)
+    if maior <= 0:
+        return None
+    fator = 0.08 * tamanho / (maior / 1000)
+    ponto_do_no: dict[str, c3.Ponto] = {
+        str(k): (float(p[0]), float(p[1]), float(p[2])) for k, p in nos.items()
+    }
+
+    def movido(no: str) -> c3.Ponto | None:
+        p = ponto_do_no.get(no)
+        if p is None:
+            return None
+        u = deslocamentos_mm.get(no, (0.0, 0.0, 0.0))
+        return (p[0] + fator * u[0] / 1000, p[1] + fator * u[1] / 1000, p[2] + fator * u[2] / 1000)
+
+    no_mais_deslocado = max(deslocamentos_mm, key=lambda k: math.hypot(*deslocamentos_mm[k][:3]))
+    barras = [_barra_da_cena(b, cor="#c3cad3", perfil_real=False) for b in est.barras]
+    for b in est.barras:
+        extremos = _nos_da_barra(b, ponto_do_no)
+        if extremos is None:
+            continue
+        a, c = (movido(n) for n in extremos)
+        if a is None or c is None:
+            continue
+        barras.append(c3.BarraCena(f"{b.numero}'", a, c, None, None, "#1f4fd1"))
+    textos: tuple[c3.TextoCena, ...] = ()
+    ponto = movido(no_mais_deslocado)
+    if ponto is not None:
+        u = deslocamentos_mm[no_mais_deslocado]
+        textos = (
+            c3.TextoCena(
+                ponto,
+                f"Nó {no_mais_deslocado}: δ = {n(math.hypot(u[0], u[1]), 1)} mm (horizontal)",
+                "#1f4fd1",
+            ),
+        )
+    cena = c3.Cena(
+        barras=tuple(barras),
+        apoios=_apoios(est),
+        textos=textos,
+        legenda=(("#c3cad3", "sem deformar"), ("#1f4fd1", f"deformada × {n(fator, 0)}")),
+        eixo_vertical_do_modelo="Z",
+        subtitulo=rotulo,
+    )
+    return _png(cena, azimute=ISO[0], elevacao=ISO[1], altura=_altura_iso(est), perfil_real=False)
+
+
+def _nos_da_barra(b: Barra, ponto_do_no: Mapping[str, c3.Ponto]) -> tuple[str, str] | None:
+    """Os nós das pontas da barra pelas coordenadas (a Estrutura guarda só os pontos)."""
+    achados = []
+    for ponta in (b.inicio, b.fim):
+        no = next(
+            (k for k, p in ponto_do_no.items() if math.dist(p, ponta) <= TOLERANCIA_M / 4), None
+        )
+        if no is None:
+            return None
+        achados.append(no)
+    return achados[0], achados[1]
+
+
+def planta_das_bases(
+    est: Estrutura, textos_dos_pes: Mapping[str, str], pontos_dos_pes: Mapping[str, c3.Ponto]
+) -> bytes | None:
+    """A planta das bases: os pilares em projeção, cada pé com o apoio e o texto dele (número e
+    maiores ações), como o plano de bases de um memorial."""
+    if not pontos_dos_pes:
+        return None
+    (_, _), (_, _), (z0, _) = limites(est)
+    no_chao = [
+        b
+        for b in est.barras
+        if abs(b.inicio[2] - z0) <= TOLERANCIA_M and abs(b.fim[2] - z0) <= TOLERANCIA_M
+    ]
+    barras = [
+        _barra_da_cena(b, cor=est.cores.get(b.secao, COR_DO_MODELO), perfil_real=False)
+        for b in no_chao
+    ]
+    # Sem vigas no nível das bases, o contorno entre os pés (tracejado claro) dá a planta.
+    pes = list(pontos_dos_pes.items())
+    if not barras and len(pes) >= 2:
+        centro = (
+            sum(p[0] for _, p in pes) / len(pes),
+            sum(p[1] for _, p in pes) / len(pes),
+        )
+        pes.sort(key=lambda kv: math.atan2(kv[1][1] - centro[1], kv[1][0] - centro[0]))
+        for (na, a), (_, c) in zip(pes, pes[1:] + pes[:1], strict=True):
+            if math.dist(a, c) > 1e-6:
+                barras.append(c3.BarraCena(f"contorno {na}", a, c, None, None, "#c3cad3"))
+    tipos = {"engastado": c3.APOIO_ENGASTE, "rotulado": c3.APOIO_ARTICULADO}
+    vinculos = {no: v for no, _, v in est.apoios}
+    apoios = tuple(
+        c3.ApoioCena(p, tipos.get(vinculos.get(no.removeprefix("Nó "), ""), c3.APOIO_DESCONHECIDO))
+        for no, p in pontos_dos_pes.items()
+    )
+    textos = tuple(c3.TextoCena(pontos_dos_pes[pe], texto) for pe, texto in textos_dos_pes.items())
+    cena = c3.Cena(barras=tuple(barras), apoios=apoios, textos=textos, eixo_vertical_do_modelo="Z")
+    vista = c3.VISTAS[c3.VISTA_SUPERIOR]
+    xs = [p[0] for p in pontos_dos_pes.values()]
+    ys = [p[1] for p in pontos_dos_pes.values()]
+    return _png(
+        cena,
+        azimute=vista[0],
+        elevacao=vista[1],
+        largura=640.0,
+        altura=max(
+            380.0, min(700.0, 560.0 * (max(ys) - min(ys) + 0.4) / (max(xs) - min(xs) + 0.4))
+        ),
+        perfil_real=False,
+        chao=False,
+        tamanho=15.0,
+    )
+
+
+def diagramas_da_barra(b: Barra, pontos: Sequence[Any], combinacao: str) -> Any | None:
+    """N, V₁, V₂, M₁ e M₂ ao longo da barra na combinação que governa, como no Ftool: a barra em
+    cada faixa, o diagrama preenchido (positivo para cima) e os valores nas pontas e no extremo.
+    Os pontos de divisão do Robot vão de x/L = 0 a 1. Devolve um ``ImagemDiagrama`` ou ``None``."""
+    from io import BytesIO
+
+    from PIL import Image, ImageDraw
+
+    from core.beam_charts import ImagemDiagrama, _fonte
+
+    lidos = []
+    for p in pontos:
+        try:
+            lidos.append((float(str(p.elemento).replace(",", ".")) * b.comprimento, p))
+        except ValueError:
+            continue
+    if len(lidos) < 2:
+        return None
+    lidos.sort(key=lambda par: par[0])
+    faixas = (
+        ("N", "n", "kN", (37, 99, 235)),
+        ("V₁", "v1", "kN", (15, 118, 110)),
+        ("V₂", "v2", "kN", (124, 58, 237)),
+        ("M₁", "m1", "kN·m", (220, 38, 38)),
+        ("M₂", "m2", "kN·m", (234, 88, 12)),
+    )
+    k = 2  # densidade
+    largura, altura_faixa, topo = 900 * k, 118 * k, 52 * k
+    imagem = Image.new("RGB", (largura, topo + altura_faixa * len(faixas) + 30 * k), "#ffffff")
+    dr = ImageDraw.Draw(imagem, "RGBA")
+    fonte, pequena = _fonte(13 * k), _fonte(11 * k)
+    x0, x1 = 120 * k, largura - 90 * k
+
+    def x_de(x: float) -> float:
+        return x0 + (x1 - x0) * x / max(b.comprimento, 1e-9)
+
+    def texto_do_valor(v: float) -> str:
+        return f"{v:.2f}".replace(".", ",").replace("-0,00", "0,00")
+
+    for i, (nome, campo, unidade, cor) in enumerate(faixas):
+        valores = [float(getattr(p, campo)) for _, p in lidos]
+        meio = topo + altura_faixa * i + altura_faixa / 2
+        maior = max((abs(v) for v in valores), default=0.0)
+        escala = (altura_faixa * 0.30) / maior if maior > 1e-9 else 0.0
+        poligono = [(x_de(0.0), meio)]
+        poligono += [(x_de(x), meio - v * escala) for (x, _), v in zip(lidos, valores, strict=True)]
+        poligono.append((x_de(b.comprimento), meio))
+        if maior > 1e-9:
+            dr.polygon(poligono, fill=(*cor, 70), outline=(*cor, 255))
+            for (x, _), v in zip(lidos, valores, strict=True):  # as hachuras do Ftool
+                dr.line([(x_de(x), meio), (x_de(x), meio - v * escala)], fill=(*cor, 150), width=k)
+        dr.line([(x0, meio), (x1, meio)], fill="#1f2328", width=3 * k)
+        dr.text((16 * k, meio), f"{nome} ({unidade})", fill="#1f2328", font=fonte, anchor="lm")
+        marcados = {0, len(valores) - 1}
+        if maior > 1e-9:
+            marcados.add(max(range(len(valores)), key=lambda j: abs(valores[j])))
+        for j in sorted(marcados):
+            x, v = lidos[j][0], valores[j]
+            y = meio - v * escala + (-10 * k if v >= 0 else 10 * k)
+            ancora = "lm" if j == 0 else "rm" if j == len(valores) - 1 else "mm"
+            dx = 6 * k if j == 0 else -6 * k if j == len(valores) - 1 else 0
+            caixa = dr.textbbox((x_de(x) + dx, y), texto_do_valor(v), font=pequena, anchor=ancora)
+            dr.rectangle([caixa[0] - 2 * k, caixa[1] - k, caixa[2] + 2 * k, caixa[3] + k],
+                         fill=(255, 255, 255, 220))  # fmt: skip
+            dr.text((x_de(x) + dx, y), texto_do_valor(v), fill=(*cor, 255), font=pequena,
+                    anchor=ancora)  # fmt: skip
+    dr.text((16 * k, 16 * k), f"Barra {b.numero} ({b.secao}) — {combinacao}", fill="#1f2328",
+            font=_fonte(15 * k))  # fmt: skip
+    base = topo + altura_faixa * len(faixas) + 8 * k
+    dr.text((x0, base), "x = 0 (nó inicial)", fill="#6b7280", font=pequena, anchor="lt")
+    dr.text((x1, base), f"x = {n(b.comprimento)} m (nó final)", fill="#6b7280", font=pequena,
+            anchor="rt")  # fmt: skip
+    saida = BytesIO()
+    imagem.save(saida, format="PNG", optimize=True)
+    tipo = (b.tipo or "barra").lower()
+    return ImagemDiagrama(
+        f"Esforços na barra {b.numero}",
+        f"Barra {b.numero} ({b.secao}, {tipo}): N, V e M ao longo da barra na combinação que "
+        f"governa ({combinacao}); eixos locais do Robot, 1 = eixo forte, 2 = eixo fraco.",
+        saida.getvalue(),
+        imagem.width,
+        imagem.height,
     )

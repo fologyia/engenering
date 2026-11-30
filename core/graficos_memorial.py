@@ -200,3 +200,76 @@ def grafico_das_combinacoes(
             "combinação que governa a base vem em negrito."
         ),
     )
+
+
+#: Cores das séries do gráfico de colunas (legíveis também em cinza na impressão).
+_SERIES = ("#1f4e8c", "#d2492a", "#2e9b5f", "#8e44ad", "#c48a00", "#00838f", "#c2185b", "#5d4037",
+           "#546e7a", "#7cb342")  # fmt: skip
+
+
+def grafico_de_colunas(
+    grupos: Sequence[tuple[str, Sequence[tuple[str, float]]]],
+    *,
+    titulo: str,
+    legenda: str,
+    unidade: str,
+    largura_px: int = 900,
+    altura_px: int = 420,
+) -> ImagemDiagrama | None:
+    """Colunas agrupadas (um grupo por pé, uma coluna por caso), com o zero no meio quando há
+    valores negativos e o valor escrito em cada coluna."""
+    series = list(dict.fromkeys(rotulo for _, itens in grupos for rotulo, _ in itens))
+    valores = [v for _, itens in grupos for _, v in itens if math.isfinite(v)]
+    if not grupos or not series or not valores:
+        return None
+    largura, altura = largura_px * ESC, altura_px * ESC
+    imagem = Image.new("RGB", (largura, altura), _FUNDO)
+    d = ImageDraw.Draw(imagem)
+    fonte = _fonte(13 * ESC)
+    fonte_pequena = _fonte(11 * ESC)
+    x0, x1 = 70 * ESC, largura - 20 * ESC
+    y0, y1 = 24 * ESC, altura - 80 * ESC  # topo e base da área
+    vmax, vmin = max(max(valores), 0.0), min(min(valores), 0.0)
+    if vmax == vmin:
+        vmax += 1.0
+    folga = 0.08 * (vmax - vmin)
+    vmax, vmin = vmax + folga, vmin - (folga if vmin < 0 else 0.0)
+
+    def y_de(v: float) -> float:
+        return y1 - (v - vmin) / (vmax - vmin) * (y1 - y0)
+
+    passo = 10 ** math.floor(math.log10(max(vmax - vmin, 1e-9) / 5))
+    if (vmax - vmin) / passo > 10:
+        passo *= 2
+    marca = math.ceil(vmin / passo) * passo
+    while marca <= vmax:
+        y = y_de(marca)
+        d.line([(x0, y), (x1, y)], fill=_GRADE, width=ESC)
+        d.text((x0 - 6 * ESC, y), f"{marca:g}".replace(".", ","), fill=_FRACO, font=fonte_pequena,
+               anchor="rm")  # fmt: skip
+        marca += passo
+    d.line([(x0, y_de(0.0)), (x1, y_de(0.0))], fill=_CONTORNO, width=ESC)
+    d.text((10 * ESC, y0 - 14 * ESC), unidade, fill=_FRACO, font=fonte_pequena, anchor="lm")
+    largura_grupo = (x1 - x0) / len(grupos)
+    largura_coluna = largura_grupo * 0.8 / len(series)
+    for g, (nome, itens) in enumerate(grupos):
+        inicio = x0 + g * largura_grupo + largura_grupo * 0.1
+        por_serie = dict(itens)
+        for s, serie in enumerate(series):
+            valor = por_serie.get(serie)
+            if valor is None or not math.isfinite(valor):
+                continue
+            xa = inicio + s * largura_coluna
+            ya, yb = sorted((y_de(0.0), y_de(valor)))
+            d.rectangle([xa, ya, xa + largura_coluna - ESC, yb], fill=_SERIES[s % len(_SERIES)])
+        d.text((x0 + (g + 0.5) * largura_grupo, y1 + 8 * ESC), nome, fill=_TEXTO, font=fonte,
+               anchor="mt")  # fmt: skip
+    # legenda das séries, embaixo
+    x, y = x0, altura - 30 * ESC
+    for s, serie in enumerate(series):
+        d.rectangle([x, y - 5 * ESC, x + 12 * ESC, y + 5 * ESC], fill=_SERIES[s % len(_SERIES)])
+        d.text((x + 16 * ESC, y), serie, fill=_TEXTO, font=fonte_pequena, anchor="lm")
+        x += (28 + 7 * len(serie)) * ESC
+        if x > x1 - 60 * ESC:
+            x, y = x0, y + 16 * ESC
+    return figura_final(imagem, titulo, legenda)

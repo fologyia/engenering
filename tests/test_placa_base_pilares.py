@@ -156,7 +156,7 @@ def test_csv_registro_e_memorial():
     projeto["registros_tecnicos"] = [registro]
     capitulo = next(s for s in montar_modelo_relatorio(projeto)["secoes"] if "blocos" in s)
     assert capitulo["blocos"][0]["rotulo"] == "Resultado: ATENDE."
-    assert PILAR in json.dumps(capitulo, ensure_ascii=False)
+    assert PILAR in json.dumps(capitulo, ensure_ascii=False, default=str)
 
 
 def test_desenho_da_placa_tem_os_chumbadores():

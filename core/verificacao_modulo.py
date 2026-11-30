@@ -205,3 +205,20 @@ def linha_limite(
         nome, valor, limite, unidade, referencia, formula, status=status, aproveitamento=aprov,
         tipo="limite", obrigatoria=obrigatoria,
     )  # fmt: skip
+
+
+def com_desenhos(registro: Mapping[str, Any], desenhos: Sequence[Any]) -> dict[str, Any]:
+    """O registro com os desenhos que a página mostra (``Desenho2D``), para o memorial do projeto
+    e o memorial separado saírem com a mesma figura da tela. Desenho vazio fica de fora."""
+    from core import cena_3d as c3
+
+    figuras = [
+        c3.desenho_para_dicionario(d)
+        for d in desenhos
+        if isinstance(d, c3.Desenho2D) and d.itens and not d.vazio
+    ]
+    if not figuras:
+        return dict(registro)
+    resultados = dict(registro.get("resultados") or {})
+    resultados["figuras_2d"] = [*(resultados.get("figuras_2d") or []), *figuras]
+    return {**registro, "resultados": resultados}

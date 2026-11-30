@@ -666,6 +666,157 @@ def grupos_de_barras(modelo: Mapping[str, Any], est: fm.Estrutura) -> list[dict[
     ]
 
 
+_COMBINACAO_DO_ROBOT = re.compile(r"Robot\s+(\d+/\d+)")
+
+
+def barras_verificadas(projeto: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
+    """Da verificação das barras registrada (a mais nova, do Robot): barra → aproveitamento
+    (fração), situação, tipo, perfil e o código da combinação que governa ("6/4")."""
+    registros = [
+        r
+        for r in projeto.get("registros_tecnicos") or []
+        if isinstance(r, Mapping)
+        and r.get("modulo_id") == "esforcos_modelo"
+        and str(r.get("titulo") or "").startswith("Verificação das barras")
+    ]
+    for registro in reversed(registros):
+        for tabela in (registro.get("resultados") or {}).get("tabelas_memorial") or []:
+            cab = list(tabela.get("cabecalhos") or [])
+            if "Barra" not in cab or "Aprov." not in cab:
+                continue
+            saida: dict[str, dict[str, Any]] = {}
+            for linha in tabela.get("linhas") or []:
+                v = dict(zip(cab, linha, strict=False))
+                texto = str(v.get("Aprov.") or "").replace("%", "").replace(",", ".").strip()
+                try:
+                    aprov = float(texto) / 100
+                except ValueError:
+                    continue
+                achado = _COMBINACAO_DO_ROBOT.search(str(v.get("Combinação") or ""))
+                saida[str(v.get("Barra"))] = {
+                    "aproveitamento": aprov,
+                    "situacao": str(v.get("Situação") or ""),
+                    "tipo": str(v.get("Tipo") or ""),
+                    "perfil": str(v.get("Perfil") or ""),
+                    "combinacao": str(v.get("Combinação") or ""),
+                    "codigo": achado[1] if achado else "",
+                }
+            if saida:
+                return saida
+    return {}
+
+
+def aproveitamento_das_barras(
+    modelo: Mapping[str, Any], est: fm.Estrutura, verificadas: Mapping[str, Mapping[str, Any]]
+) -> list[dict[str, Any]]:
+    """O mapa de cores do aproveitamento, o gráfico de barras e os esforços na barra que governa
+    cada grupo (pilares, vigas, contraventamentos)."""
+    from core import robot
+    from core.memorial_verificacoes import _bloco_da_imagem
+
+    if not verificadas:
+        return []
+    blocos: list[dict[str, Any]] = []
+    blocos += _imagem(
+        fm.aproveitamento_3d(est, {k: v["aproveitamento"] for k, v in verificadas.items()}),
+        "Aproveitamento de cada barra no modelo (escala de cores; acima de 100 %, o número).",
+        largura_cm=11.0,
+    )
+    # O gráfico de barras do aproveitamento já sai no capítulo da verificação das barras.
+    secoes = [_secao("Aproveitamento das barras", blocos)] if blocos else []
+    dados = robot.dados_do_modelo(modelo)
+    por_numero = {b.numero: b for b in est.barras}
+    diagramas = []
+    for tipo in dict.fromkeys(v["tipo"] for v in verificadas.values()):
+        do_tipo = [(k, v) for k, v in verificadas.items() if v["tipo"] == tipo and v["codigo"]]
+        if not do_tipo:
+            continue
+        numero, v = max(do_tipo, key=lambda kv: kv[1]["aproveitamento"])
+        caso = dados.casos.get(v["codigo"])
+        barra = por_numero.get(numero)
+        if caso is None or barra is None or numero not in caso.membros:
+            continue
+        imagem = fm.diagramas_da_barra(barra, caso.membros[numero], v["combinacao"])
+        if imagem is not None:
+            diagramas.append(_bloco_da_imagem(imagem))
+    if diagramas:
+        secoes.append(
+            _secao(
+                "Esforços na barra que governa cada grupo",
+                [
+                    _paragrafo(
+                        "Força normal, cortantes e momentos ao longo da barra de maior "
+                        "aproveitamento de cada grupo, na combinação que governa (eixos locais "
+                        "do Robot: 1 = eixo forte, 2 = eixo fraco)."
+                    ),
+                    *diagramas,
+                ],
+            )
+        )
+    return secoes
+
+
+def fundacoes(modelo: Mapping[str, Any], est: fm.Estrutura) -> list[dict[str, Any]]:
+    """O plano de bases (cada pé com as maiores ações) e o gráfico da força vertical de cada pé
+    em cada caso (característica, sem combinar)."""
+    from core import reacoes_nas_bases as rb
+    from core.graficos_memorial import grafico_de_colunas
+    from core.memorial_verificacoes import _bloco_da_imagem
+
+    try:
+        r = rb.montar_do_robot(modelo)
+    except (ArithmeticError, KeyError, TypeError, ValueError):
+        return []
+    if not r.acoes:
+        return []
+    resumo = {linha[0]: linha for linha in rb.linhas_do_resumo(r)}
+    textos = {}
+    for pe in r.pes:
+        linha = resumo.get(pe.rotulo)
+        if linha is None or pe.ponto is None:
+            continue
+        partes = [pe.rotulo]
+        if linha[2] != "—":
+            partes.append(f"C {_n(float(str(linha[2])), 1)}")
+        if linha[4] != "—":
+            partes.append(f"T {_n(float(str(linha[4])), 1)}")
+        partes.append(f"H {_n(float(str(linha[6])), 1)} kN")
+        textos[pe.rotulo] = " · ".join(partes)
+    pontos = {pe.rotulo: pe.ponto for pe in r.pes if pe.ponto is not None}
+    blocos: list[dict[str, Any]] = []
+    blocos += _imagem(
+        fm.planta_das_bases(est, textos, pontos),
+        "Plano de bases: cada pé com a maior compressão (C), o maior arrancamento (T) e a maior "
+        "força horizontal (H) entre os casos, característicos (kN).",
+        largura_cm=14.0,
+        altura_max_cm=12.0,
+    )
+    casos = modelo.get("casos") or {}
+    grupos = []
+    for pe in r.pes:
+        itens = []
+        for caso in r.casos:
+            acao = r.acao(pe.rotulo, caso)
+            if acao is None:
+                continue
+            rotulo = str(casos.get(caso, {}).get("legenda") or caso)
+            itens.append((rotulo, -acao.forca_kN[2]))
+        if itens:
+            grupos.append((pe.rotulo, itens))
+    grafico = grafico_de_colunas(
+        grupos,
+        titulo="Força vertical em cada pé, por caso",
+        legenda=(
+            "Força vertical da estrutura na fundação em cada pé e caso de carga (característica, "
+            "sem combinar); positiva = compressão, negativa = arrancamento."
+        ),
+        unidade="N (kN)",
+    )
+    if grafico is not None:
+        blocos.append(_bloco_da_imagem(grafico))
+    return [_secao("Plano de bases e forças nos pés", blocos)] if blocos else []
+
+
 def deslocamentos(modelo: Mapping[str, Any], est: fm.Estrutura) -> list[dict[str, Any]]:
     """Deslocamento horizontal no topo de cada pilar nas combinações de serviço, contra o limite
     do critério Anglo (Tabela 4, colunas ao nível das plataformas, com vento)."""
@@ -700,6 +851,20 @@ def deslocamentos(modelo: Mapping[str, Any], est: fm.Estrutura) -> list[dict[str
     escolhidas = sorted(por_no.values(), key=lambda r: r.elemento)
     pior = max(escolhidas, key=lambda r: r.razao)
     situacao = "atende" if pior.status == rdl.OK else "não atende"
+    codigo = next(
+        (k for k, c in (modelo.get("casos") or {}).items() if c.get("nome") == pior.combinacao),
+        "",
+    )
+    figura = _imagem(
+        fm.deformada(
+            est,
+            (modelo.get("deslocamentos") or {}).get(codigo) or {},
+            modelo.get("nos") or {},
+        ),
+        f"Deformada da combinação de serviço que governa ({pior.combinacao}), exagerada.",
+        largura_cm=11.0,
+        altura_max_cm=14.0,
+    )
     return [
         _secao(
             "Deslocamentos horizontais no topo dos pilares",
@@ -721,6 +886,7 @@ def deslocamentos(modelo: Mapping[str, Any], est: fm.Estrutura) -> list[dict[str
                     f"Maior deslocamento: {_n(pior.deslocamento_mm, 1)} mm no {pior.elemento} "
                     f"({pior.combinacao}), limite {_n(pior.limite_mm, 1)} mm: {situacao}."
                 ),
+                *figura,
             ],
         )
     ]
@@ -740,6 +906,8 @@ def capitulos(projeto: Mapping[str, Any]) -> dict[str, list[dict[str, Any]]]:
         "estrutura": estrutura(modelo, est, descricao),
         "cargas": carregamentos(modelo, est),
         "combinacoes": combinacoes(modelo),
-        "grupos": grupos_de_barras(modelo, est),
+        "grupos": grupos_de_barras(modelo, est)
+        + aproveitamento_das_barras(modelo, est, barras_verificadas(projeto)),
         "deslocamentos": deslocamentos(modelo, est),
+        "fundacoes": fundacoes(modelo, est),
     }

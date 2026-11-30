@@ -20,7 +20,7 @@ RAIZ = Path(__file__).resolve().parent.parent
 APP = str(RAIZ / "app.py")
 PAGINA = "app_pages/ligacoes_estruturais.py"
 SOLDADAS = (lg.SOLDA, lg.BARRA_SOLDADA, lg.CHAPA_NO_APOIO, lg.PERFIL_NO_CONTORNO)
-PARAFUSADAS = (lg.CHAPA_SIMPLES, lg.CANTONEIRA_DUPLA, lg.PERFIL_FRIO)
+PARAFUSADAS = (lg.CHAPA_SIMPLES, lg.CANTONEIRA_DUPLA, lg.PERFIL_FRIO, lg.BARRA_PARAFUSADA)
 
 
 def _escolher(tipo: str) -> dict[str, str]:

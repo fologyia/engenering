@@ -221,6 +221,24 @@ def mostrar_resultado(
         visiveis = [(g.nome, g.linhas) for g in grupos if g.linhas]
         if visiveis:
             mostrar_verificacoes_resumidas(visiveis, nome=nome)
+        mostrar_grafico_do_aproveitamento(linhas)
+
+
+def mostrar_grafico_do_aproveitamento(linhas: Sequence[Any]) -> None:
+    """O gráfico de aproveitamento de cada verificação — o mesmo que vai para o memorial
+    (:func:`core.graficos_memorial.grafico_das_verificacoes`)."""
+    from components.figuras import mostrar_figura
+    from core.graficos_memorial import grafico_das_verificacoes
+
+    grafico = grafico_das_verificacoes(
+        [
+            (v.nome, None if v.aproveitamento is None else 100 * v.aproveitamento, v.status)
+            for v in linhas
+        ]
+    )
+    if grafico is not None:
+        with st.expander("Gráfico do aproveitamento (o mesmo do memorial)"):
+            mostrar_figura(grafico)
 
 
 def memorial_e_registro(

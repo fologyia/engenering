@@ -13,6 +13,7 @@ from components.ui import cabecalho_pagina, configurar_pagina
 from core import desenho_monovia as desenho
 from core import monovia as mo
 from core import perfil_i as pi
+from core.verificacao_modulo import com_desenhos
 
 configurar_pagina("Viga de monovia", ":material/conveyor_belt:")
 cabecalho_pagina(
@@ -139,7 +140,7 @@ with st.container(border=True), secao_protegida("Esforços"):
 
 mostrar_resultado(r.grupos, avisos=r.avisos)
 memorial_e_registro(
-    mo.registro(r),
+    com_desenhos(mo.registro(r), [desenho.secao(entrada)]),
     prefixo="mo_",
     arquivo="memorial_viga_de_monovia",
     rotulo_registrar="Registrar a monovia no projeto ativo",

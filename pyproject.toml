@@ -198,6 +198,8 @@ files = [
     "core/figuras_do_modelo.py",
     "core/memorial_estrutura.py",
     "core/memorial_anglo_render.py",
+    "core/desenho_ligacao_contraventamento.py",
+    "core/ligacao_barra_parafusada.py",
     "core/tratamento_do_modelo.py",
     "core/memorial_do_projeto.py",
     "core/viga_desenhada.py",

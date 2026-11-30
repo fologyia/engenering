@@ -363,7 +363,12 @@ def test_memorial_word_e_pdf_com_as_figuras_novas(contraventamento):
     ]
     modelo = montar_modelo_relatorio(projeto, secoes_incluidas=["registros"])
     blocos = [b for s in modelo["secoes"] for b in s.get("blocos", [])]
-    assert sum(1 for b in blocos if b["tipo"] == "imagem") == 3 + 1 + 1
+    graficos = {"Aproveitamento das verificações", "Aproveitamento máximo de cada combinação"}
+    imagens = [b for b in blocos if b["tipo"] == "imagem"]
+    assert sum(1 for b in imagens if b.get("titulo") not in graficos) == 3 + 1 + 1
+    # O gráfico do aproveitamento acompanha os cálculos com verificações (como no memorial
+    # separado de cada página).
+    assert any(b.get("titulo") in graficos for b in imagens)
     texto_dos_blocos = json.dumps(blocos, ensure_ascii=False, default=str)
     for chave in CHAVES_DE_FIGURA:
         assert f'"{chave}"' not in texto_dos_blocos, chave

@@ -13,6 +13,7 @@ from components.viga_mista_help import AJUDA
 from core import desenho_viga_mista as desenho
 from core import perfil_i as pi
 from core import viga_mista as vmx
+from core.verificacao_modulo import com_desenhos
 
 configurar_pagina("Viga mista", ":material/layers:")
 cabecalho_pagina(
@@ -134,7 +135,7 @@ with st.container(border=True):
     mostrar_figura(svg_da_cena(desenho.secao_local(entrada)))
 mostrar_resultado(r.grupos, avisos=r.avisos)
 memorial_e_registro(
-    vmx.registro(r),
+    com_desenhos(vmx.registro(r), [desenho.secao_local(entrada)]),
     prefixo="vmx_",
     arquivo="memorial_viga_mista",
     rotulo_registrar="Registrar a viga mista no projeto ativo",

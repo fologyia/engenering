@@ -421,7 +421,10 @@ def inserir_blocos(
                 bloco["png"],
                 str(bloco.get("legenda") or ""),
                 numeracao,
-                largura_cm=float(bloco.get("largura_cm") or 15.0),
+                largura_cm=float(
+                    bloco.get("largura_cm")
+                    or (float(bloco["largura_mm"]) / 10 if bloco.get("largura_mm") else 15.0)
+                ),
                 altura_max_cm=float(bloco.get("altura_max_cm") or 17.0),
             )
         elif tipo == "galeria":

@@ -261,6 +261,12 @@ def texto_de_destaque(r: lig.ResultadoLigacao) -> str:
     return " ".join(partes)
 
 
+def _figura(r: lig.ResultadoLigacao) -> dict[str, object]:
+    from core import desenho_ligacao_contraventamento as dlc
+
+    return dlc.figura_para_o_registro(r)
+
+
 def registro_ligacao(
     r: lig.ResultadoLigacao, *, contexto: Mapping[str, Any] | None = None, responsavel: str = ""
 ) -> dict[str, Any]:
@@ -278,6 +284,8 @@ def registro_ligacao(
         "utilizacao_maxima": _finito(r.aproveitamento_maximo, 4),
         "destaque_memorial": destaque,
         "tabelas_memorial": tabelas_para_memorial(r),
+        # O desenho da chapa de nó, o mesmo da página, para o memorial.
+        "figuras_2d": [_figura(r)],
         "forcas_do_UFM": {
             "alfa_ideal_mm": _finito(f.alfa_ideal_mm, 2),
             "beta_ideal_mm": _finito(f.beta_ideal_mm, 2),

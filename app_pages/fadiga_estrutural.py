@@ -7,11 +7,13 @@ import streamlit as st
 
 from components.croquis_de_referencia import mostrar_croqui_de_referencia
 from components.fadiga_estrutural_help import AJUDA
+from components.figuras import mostrar_figura
 from components.pagina_padrao import Campos, memorial_e_registro, mostrar_resultado
 from components.robustez import secao_protegida
 from components.ui import cabecalho_pagina, configurar_pagina
 from core import fadiga_estrutural as fe
 from core import perfil_i as pi
+from core.record_charts import grafico_da_fadiga
 
 configurar_pagina("Fadiga da estrutura", ":material/cyclone:")
 cabecalho_pagina(
@@ -81,9 +83,13 @@ if erros:
     st.stop()
 st.metric("Ciclos na vida útil N", f"{entrada.N:,.0f}".replace(",", "."), help=AJUDA["res_ciclos"])
 r = fe.calcular(entrada)
+registro_fe = fe.registro(r)
+# O mesmo gráfico S-N do memorial (core.record_charts): a página e o Word mostram a mesma figura.
+for figura, _largura in grafico_da_fadiga(registro_fe["resultados"].get("grafico_fadiga")):
+    mostrar_figura(figura)
 mostrar_resultado(r.grupos, avisos=r.avisos)
 memorial_e_registro(
-    fe.registro(r),
+    registro_fe,
     prefixo="fe_",
     arquivo="memorial_fadiga_da_estrutura",
     rotulo_registrar="Registrar a fadiga no projeto ativo",

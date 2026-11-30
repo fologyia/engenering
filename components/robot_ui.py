@@ -771,6 +771,11 @@ def _verificacoes(
     for aviso in avisos:
         st.warning(aviso)
     st.dataframe(pd.DataFrame(vb.linhas_da_tabela(barras), columns=vb.COLUNAS), hide_index=True)
+    from components.figuras_do_modelo_ui import mostrar_aproveitamento
+
+    mostrar_aproveitamento(
+        modelo, {r.membro: r.aproveitamento for r in barras if r.aproveitamento is not None}
+    )
     st.download_button(
         "Baixar verificação das barras (CSV)", vb.csv_das_barras(barras), "barras_robot.csv"
     )
@@ -832,6 +837,9 @@ def mostrar_envio(projeto: Mapping[str, Any]) -> None:
     _casos(projeto, modelo, plano, chave)
     _barras(projeto, modelo, dados, chave)
     _relatorio(projeto, modelo, chave)
+    from components.figuras_do_modelo_ui import mostrar_figuras_do_modelo
+
+    mostrar_figuras_do_modelo(modelo)
     st.page_link(
         "app_pages/esforcos_modelo.py",
         label="Verificar as barras",

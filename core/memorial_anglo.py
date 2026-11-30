@@ -736,6 +736,10 @@ def montar_modelo_anglo(projeto, *, registros_ids=None, metadata_extra=None):
             robot.CAMPO: projeto.get(robot.CAMPO),
             robot.CAMPO_ORIGEM: projeto.get(robot.CAMPO_ORIGEM),
             "descricao": projeto.get("descricao"),
+            # Só os cálculos que entram (a verificação das barras dá o mapa do aproveitamento).
+            "registros_tecnicos": [
+                r for r in projeto.get("registros_tecnicos", []) if str(r.get("id")) in set(ids)
+            ],
         }
         if com_modelo
         else None,
@@ -998,6 +1002,7 @@ def _render_emissao(doc, modelo, referencia):
             if not modelo["grupos_anglo"]["els"]:
                 secoes("deslocamentos")
         elif chave == "fundacoes":
+            secoes("fundacoes")
             apoios = next(
                 (
                     t

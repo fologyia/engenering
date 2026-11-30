@@ -12,6 +12,7 @@ from components.robustez import secao_protegida
 from components.ui import cabecalho_pagina, configurar_pagina
 from core import desenho_nos_tubulares as desenho
 from core import nos_tubulares as nt
+from core.verificacao_modulo import com_desenhos
 
 configurar_pagina("Nós de treliça tubular", ":material/hive:")
 cabecalho_pagina(
@@ -102,7 +103,7 @@ with st.container(border=True):
     mostrar_figura(svg_da_cena(desenho.elevacao(entrada)))
 mostrar_resultado(r.grupos, avisos=r.avisos)
 memorial_e_registro(
-    nt.registro(r),
+    com_desenhos(nt.registro(r), [desenho.elevacao(entrada)]),
     prefixo="nt_",
     arquivo="memorial_no_tubular",
     rotulo_registrar="Registrar o nó no projeto ativo",

@@ -408,6 +408,16 @@ def registro(r: ResultadoIncendio) -> dict[str, Any]:
         referencias=REFERENCIAS,
         objeto=f"O elemento {r.perfil.nome}",
         alertas=r.avisos,
+        resultados_extras={
+            "grafico_incendio": {
+                "curva": [[round(t, 2), round(g, 1), round(a, 1)] for t, g, a in r.curva],
+                "trrf": e.trrf,
+                "theta": round(r.theta, 1),
+                "ky": round(r.ky, 4),
+                "kE": round(r.kE, 4),
+                "informada": e.temperatura_informada > 0,
+            }
+        },
     )
 
 

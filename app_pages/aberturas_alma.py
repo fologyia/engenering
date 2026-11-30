@@ -16,6 +16,7 @@ from core import aberturas_alma as ab
 from core import desenho_aberturas_alma as desenho
 from core import perfil_i as pi
 from core import robot_integracao as robot_calculo
+from core.verificacao_modulo import com_desenhos
 
 configurar_pagina("Aberturas na alma", ":material/radio_button_unchecked:")
 cabecalho_pagina(
@@ -105,7 +106,10 @@ with st.container(border=True):
         mostrar_figura(svg_da_cena(desenho.detalhe(entrada, abertura)))
 mostrar_resultado(r.grupos, avisos=r.avisos)
 memorial_e_registro(
-    robot_calculo.registrar(ab.registro(r), origem_robot),
+    com_desenhos(
+        robot_calculo.registrar(ab.registro(r), origem_robot),
+        [desenho.detalhe(entrada, a) for a in entrada.aberturas],
+    ),
     prefixo="ab_",
     arquivo="memorial_aberturas_na_alma",
     rotulo_registrar="Registrar as aberturas no projeto ativo",

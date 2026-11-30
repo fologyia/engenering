@@ -1462,6 +1462,7 @@ def capitulo_de_verificacoes(
     blocos.extend(_base_do_calculo(registro, equacoes_gerais(registro, linhas), base_repetida_de))
     blocos.extend({"tipo": "imagem", **imagem} for imagem in imagens)
 
+    blocos.extend(blocos_dos_graficos(registro, linhas))
     blocos.append(
         {"tipo": "subtitulo", "texto": f"O que passou ({len(resumo.passaram)})", "tom": "ok"}
     )
@@ -1495,6 +1496,7 @@ def capitulo_de_verificacoes(
     paredes = resultados.get("esbeltez_paredes") if isinstance(resultados, Mapping) else None
     if isinstance(paredes, Sequence) and not isinstance(paredes, (str, bytes)) and paredes:
         blocos.append({"tipo": "tabela", **_tabela_de_paredes(paredes, formatar)})
+    blocos.extend(blocos_das_contas(registro))
     blocos.extend(_blocos_das_tabelas(registro))
     outros = pares_de_resultados(registro, formatar, rotular)
     if outros:
@@ -1508,6 +1510,94 @@ def capitulo_de_verificacoes(
         )
     blocos.extend(_bloco_nao_passou(registro, linhas, resumo, formatar))
     return {"titulo": titulo, "nivel": nivel, "blocos": com_bloco_de_origem(blocos, registro)}
+
+
+def _bloco_da_imagem(imagem: Any, legenda: str = "") -> dict[str, Any]:
+    """Um ``ImagemDiagrama`` como bloco de imagem do memorial (16 cm de largura)."""
+    return {
+        "tipo": "imagem",
+        "titulo": imagem.titulo,
+        "legenda": legenda or imagem.legenda or imagem.titulo,
+        "png": imagem.png,
+        "largura_px": imagem.largura_px,
+        "altura_px": imagem.altura_px,
+        "largura_mm": 160.0,
+        "largura_pol": 6.3,
+        "largura_cm": 16.0,
+        "altura_max_cm": 16.0,
+    }
+
+
+def blocos_dos_graficos(
+    registro: Mapping[str, Any], linhas: Sequence[Linha]
+) -> list[dict[str, Any]]:
+    """O gráfico do aproveitamento de cada verificação e, quando o cálculo tem combinações, o do
+    aproveitamento máximo de cada combinação (os mesmos do memorial separado de cada página)."""
+    from core.graficos_memorial import grafico_das_combinacoes, grafico_das_verificacoes
+
+    blocos: list[dict[str, Any]] = []
+    try:
+        grafico = grafico_das_verificacoes([(x.nome, x.aproveitamento, x.status) for x in linhas])
+        if grafico is not None:
+            blocos.append(_bloco_da_imagem(grafico))
+        resultados = registro.get("resultados")
+        resultados = resultados if isinstance(resultados, Mapping) else {}
+        combinacoes = [
+            c for c in _lista_de_mapas(resultados.get("combinacoes")) if "Aproveitamento" in c
+        ]
+        if combinacoes and all(
+            isinstance(c.get("Aproveitamento"), (int, float)) for c in combinacoes
+        ):
+            grafico = grafico_das_combinacoes(
+                [
+                    (
+                        str(c.get("Combinação") or ""),
+                        100 * float(c["Aproveitamento"]),
+                        str(c.get("Governa") or ""),
+                        str(c.get("Status") or ""),
+                    )
+                    for c in combinacoes
+                ],
+                str(resultados.get("combinacao_governante") or ""),
+            )
+            if grafico is not None:
+                blocos.append(_bloco_da_imagem(grafico))
+    except (ArithmeticError, OSError, TypeError, ValueError):
+        return []
+    return blocos
+
+
+def _lista_de_mapas(valor: Any) -> list[Mapping[str, Any]]:
+    if not isinstance(valor, Sequence) or isinstance(valor, (str, bytes)):
+        return []
+    return [item for item in valor if isinstance(item, Mapping)]
+
+
+def blocos_das_contas(registro: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Os desenhos das contas (a pressão sob a placa, o braço dos chumbadores…), refeitos pela
+    entrada gravada, com o nome da verificação a que cada um pertence."""
+    resultados = registro.get("resultados")
+    base = resultados.get("figura_base_de_pilar") if isinstance(resultados, Mapping) else None
+    if not isinstance(base, Mapping) or not isinstance(base.get("entrada"), Mapping):
+        return []
+    try:
+        from core import base_de_pilar as bp
+        from core.desenho_placa_base_contas import figuras_das_contas
+
+        figuras = figuras_das_contas(bp.calcular(bp.entrada_de_dicionario(base["entrada"])))
+    except Exception:  # noqa: BLE001 - o memorial não cai por causa de um desenho
+        return []
+    blocos: list[dict[str, Any]] = []
+    vistas: set[bytes] = set()
+    for nome, imagens in figuras.items():
+        for imagem in imagens:
+            if imagem.png in vistas:
+                continue
+            vistas.add(imagem.png)
+            blocos.append(_bloco_da_imagem(imagem, f"{imagem.legenda or imagem.titulo} ({nome})."))
+    if blocos:
+        blocos.insert(0, {"tipo": "subtitulo", "texto": "Desenhos das contas", "tom": "neutro"})
+    return blocos
 
 
 def tem_capitulo_de_calculo(registro: Mapping[str, Any]) -> bool:

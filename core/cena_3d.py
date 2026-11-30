@@ -890,7 +890,7 @@ def projetar(
                                 "bold" if b.destaque else "normal"))  # fmt: skip
     for texto in cena.textos:
         x, y = t(texto.ponto)
-        itens.append(Etiqueta2D(*rotulos.lugar(x, y, texto.texto, 10), texto.texto, texto.cor, 10))
+        itens.append(Etiqueta2D(*rotulos.lugar(x, y, texto.texto, tr), texto.texto, texto.cor, tr))
     eixos = []
     for nome, vetor in eixos_do_modelo(cena.eixo_vertical_do_modelo):
         px, py = camera.tela(vetor)

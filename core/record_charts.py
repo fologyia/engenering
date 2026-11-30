@@ -774,6 +774,157 @@ def imagens_gravadas(resultados: Mapping[str, Any]) -> list[tuple[Any, float]]:
     figuras.extend(_figura_dos_parafusos(resultados))
     figuras.extend(_figuras_do_caso(resultados))
     figuras.extend(_figuras_no_tempo(resultados))
+    figuras.extend(grafico_da_fadiga(resultados.get("grafico_fadiga")))
+    figuras.extend(graficos_do_incendio(resultados.get("grafico_incendio")))
+    return figuras
+
+
+def grafico_da_fadiga(dados: Any) -> list[tuple[Any, float]]:
+    """``grafico_fadiga``: as curvas S-N (faixa admissível σ_SR × N, NBR 8800 Anexo H) das
+    categorias usadas, em escala logarítmica, com o Δσ de cada detalhe no N da vida útil; em
+    vermelho os que passam da curva."""
+    if not isinstance(dados, Mapping):
+        return []
+    from core import fadiga_estrutural as fe
+
+    N = _numero(dados.get("N"))
+    detalhes = [d for d in dados.get("detalhes") or [] if isinstance(d, Mapping)]
+    if not N or N <= 0 or not detalhes:
+        return []
+    cores = (COR_PRINCIPAL, COR_SECUNDARIA, COR_APOIO, COR_TORQUE_SEGURA, COR_NEUTRA)
+    curvas = []
+    vistas: dict[tuple[str, float], str] = {}
+    for d in detalhes:
+        chave = (str(d.get("categoria")), float(d.get("R") or 1.0))
+        if chave in vistas or chave[0] not in fe.CATEGORIAS:
+            continue
+        cor = cores[len(vistas) % len(cores)]
+        vistas[chave] = cor
+        pontos = []
+        for k in range(41):
+            n = 10 ** (4 + 4 * k / 40)
+            sr, _ = fe.faixa_admissivel(chave[0], n, R=chave[1])
+            pontos.append((math.log10(n), math.log10(max(sr, 1e-3))))
+        rotulo = f"categoria {chave[0]}" + (f" (R = {chave[1]:.3f})" if chave[1] < 1 else "")
+        curvas.append(Curva(pontos, cor=cor, rotulo=rotulo.replace(".", ",")))
+    marcadores = []
+    for d in detalhes:
+        delta = _numero(d.get("delta"))
+        chave = (str(d.get("categoria")), float(d.get("R") or 1.0))
+        if not delta or delta <= 0 or chave not in vistas:
+            continue
+        sr, _ = fe.faixa_admissivel(chave[0], N, R=chave[1])
+        excede = bool(d.get("verificado")) and delta > sr
+        marcadores.append(
+            Marcador(
+                math.log10(N),
+                math.log10(delta),
+                f"{d.get('nome')}: Δσ = {delta:.0f} MPa".replace(".", ","),
+                cor=COR_DESTAQUE if excede else COR_TEXTO,
+            )
+        )
+    grafico = GraficoXY(
+        "Curvas S-N das categorias dos detalhes",
+        "log₁₀ N (número de ciclos)",
+        "log₁₀ σ_SR (MPa)",
+        curvas=curvas,
+        marcadores=marcadores,
+        dominio_x=(4.0, 8.0),
+        notas=(
+            f"N da vida útil = {N:,.0f} ciclos (log₁₀ N = {math.log10(N):.2f})".replace(",", "."),
+            "Ponto = faixa de variação Δσ do detalhe; acima da curva da categoria, não atende.",
+        ),
+    )
+    return [
+        (
+            renderizar_xy(
+                grafico,
+                legenda=(
+                    "Faixa admissível de variação de tensões σ_SR em função do número de ciclos "
+                    "(ABNT NBR 8800:2025, Anexo H, Tabela H.1), com a faixa Δσ de cada detalhe."
+                ),
+            ),
+            LARGURA_DIAGRAMA_MM,
+        )
+    ]
+
+
+def graficos_do_incendio(dados: Any) -> list[tuple[Any, float]]:
+    """``grafico_incendio``: a temperatura dos gases (curva-padrão) e a do aço ao longo do tempo
+    até o TRRF, e os fatores de redução k_y,θ e k_E,θ (NBR 14323, Tabela 1) com a temperatura
+    do aço no TRRF marcada."""
+    if not isinstance(dados, Mapping):
+        return []
+    from core import incendio as inc
+
+    curva = [c for c in dados.get("curva") or [] if isinstance(c, Sequence) and len(c) == 3]
+    theta = _numero(dados.get("theta"))
+    trrf = _numero(dados.get("trrf"))
+    figuras: list[tuple[Any, float]] = []
+    if curva and theta is not None and trrf:
+        gases = [(float(t), float(g)) for t, g, _ in curva]
+        aco = [(float(t), float(a)) for t, _, a in curva]
+        curvas = [Curva(gases, cor=COR_DESTAQUE, rotulo="gases (curva-padrão, ISO 834)")]
+        if not dados.get("informada"):
+            curvas.append(Curva(aco, cor=COR_PRINCIPAL, rotulo="aço"))
+        figuras.append(
+            (
+                renderizar_xy(
+                    GraficoXY(
+                        "Temperatura no incêndio-padrão",
+                        "tempo (min)",
+                        "temperatura (°C)",
+                        curvas=curvas,
+                        marcadores=(
+                            Marcador(
+                                trrf, theta, f"θ_a = {theta:.0f} °C no TRRF de {trrf:.0f} min"
+                            ),
+                        ),
+                        dominio_y=(0.0, max(g for _, g in gases) * 1.08),
+                    ),
+                    legenda=(
+                        "Temperatura dos gases pela curva-padrão e temperatura uniforme do aço até "
+                        "o TRRF (ABNT NBR 14323, 8.5.1)."
+                    ),
+                ),
+                LARGURA_DIAGRAMA_MM,
+            )
+        )
+    if theta is not None:
+        ky = [(float(t), float(y)) for t, y, _ in inc.TABELA_1]
+        kE = [(float(t), float(e)) for t, _, e in inc.TABELA_1]
+        k_y, k_e = inc.fatores(theta)
+        figuras.append(
+            (
+                renderizar_xy(
+                    GraficoXY(
+                        "Fatores de redução do aço com a temperatura",
+                        "temperatura do aço θ_a (°C)",
+                        "fator de redução",
+                        curvas=(
+                            Curva(ky, cor=COR_PRINCIPAL, rotulo="k_y,θ (escoamento)"),
+                            Curva(kE, cor=COR_SECUNDARIA, rotulo="k_E,θ (módulo de elasticidade)"),
+                        ),
+                        marcadores=(
+                            Marcador(theta, k_y, f"k_y = {k_y:.3f}".replace(".", ",")),
+                            Marcador(
+                                theta,
+                                k_e,
+                                f"k_E = {k_e:.3f}".replace(".", ","),
+                                cor=COR_SECUNDARIA,
+                                deslocamento=(8, 6),
+                            ),
+                        ),
+                        dominio_y=(0.0, 1.05),
+                    ),
+                    legenda=(
+                        "Fatores de redução da resistência ao escoamento e do módulo de "
+                        "elasticidade (ABNT NBR 14323, Tabela 1), na temperatura do aço no TRRF."
+                    ),
+                ),
+                LARGURA_DIAGRAMA_MM,
+            )
+        )
     return figuras
 
 
@@ -893,6 +1044,8 @@ CHAVES_DE_FIGURA = frozenset(
         "figura_parafusos",
         "figuras_do_caso",
         "graficos_no_tempo",
+        "grafico_fadiga",
+        "grafico_incendio",
     }
 )
 
