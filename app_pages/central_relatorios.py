@@ -1009,6 +1009,13 @@ with st.expander("Sumário planejado"):
         if not somente_capitulos:
             st.markdown(f"- {modelo['numero_aprovacoes']}. Aprovações")
 
+if perfil_anglo and modelo.get("fora_do_memorial_anglo"):
+    st.info(
+        "Ficaram fora do memorial, para não repetir assunto:\n\n"
+        + "\n".join(
+            f"- **{titulo}**: {motivo}." for titulo, motivo in modelo["fora_do_memorial_anglo"]
+        )
+    )
 if perfil_anglo and modelo["excluidos_anglo"]:
     st.warning(
         "Cálculos em capítulos marcados como não aplicáveis: "

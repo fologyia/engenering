@@ -143,7 +143,23 @@ ESQUEMAS = {
         _coluna("Ly", "Ly (m)|Buckling length Y|Comprimento de flambagem Y"),
         _coluna("Lz", "Lz (m)|Buckling length Z|Comprimento de flambagem Z"),
     ),
+    # Tabela de cargas do relatório (o que foi lançado em cada caso): só para o memorial.
+    "Cargas": (
+        CASO,
+        _coluna("Tipo de carga", "Load type|Type of load"),
+        _coluna("Lista", "List|Lista de elementos|Element list"),
+        _coluna("Valores da carga", "Load values|Values|Valores"),
+    ),
+    # Tipos de apoio e os graus de liberdade impedidos: só para o memorial.
+    "Apoios": (
+        _coluna("Nome do apoio", "Support name|Support"),
+        _coluna("Lista de nós", "Node list|Nodes", opcional=True),
+        _coluna("Condições de apoio", "Support conditions|Conditions"),
+    ),
 }
+#: Tabelas que só alimentam o memorial (figuras e premissas): ficam fora da assinatura da remessa,
+#: para enviar o relatório de novo não deixar os cálculos já registrados desatualizados.
+SO_PARA_O_MEMORIAL = ("Cargas", "Apoios")
 #: Colunas agrupadas ("Barra/Ponto/Caso") que dispensam as separadas, por tipo de tabela.
 IDENTIFICACOES: dict[str, tuple[tuple[str, set[str]], ...]] = {
     "Esforços": ((ID_ESFORCO.nome, {"Barra", "Caso", "Posição"}),),
@@ -538,6 +554,7 @@ def assinatura_da_remessa(
         "tabelas": {
             tipo: [s.tabela.nome, s.tabela.assinatura, s.cabecalho, dict(s.colunas)]
             for tipo, s in tabelas.items()
+            if tipo not in SO_PARA_O_MEMORIAL
         },
     }
     return hashlib.sha256(json.dumps(dados, sort_keys=True).encode()).hexdigest()
@@ -1321,6 +1338,23 @@ def com_configuracao(modelo: Mapping[str, Any], dados: em.EsforcosDoModelo) -> d
     }
 
 
+def _dados_do_memorial(tabelas: Mapping[str, Selecao], unidades: Unidades) -> dict[str, Any]:
+    """Cargas lançadas e condições de apoio (tabelas opcionais do relatório), para as figuras e
+    as premissas do memorial. Tabela ilegível fica de fora sem impedir a importação."""
+    from core import robot_cargas as rc
+
+    saida: dict[str, Any] = {}
+    if "Cargas" in tabelas:
+        linhas = [linha for _, linha in tabelas["Cargas"].registros()]
+        saida["cargas"] = rc.ler_cargas(linhas, decimal_virgula=unidades.decimal_virgula)
+    apoios = [linha for _, linha in tabelas["Apoios"].registros()] if "Apoios" in tabelas else []
+    nos = [linha for _, linha in tabelas["Nós"].registros()]
+    lidos = rc.ler_apoios(nos, apoios)
+    if lidos["nos"] or lidos["condicoes"]:
+        saida["apoios_robot"] = lidos
+    return saida
+
+
 def importar(
     tabelas: Mapping[str, Selecao],
     unidades: Unidades,
@@ -1335,8 +1369,9 @@ def importar(
     _validar_selecoes(tabelas)
     assinatura = assinatura_da_remessa(tabelas, unidades, nome, revisao)
     anterior = anterior or {}
+    do_memorial = _dados_do_memorial(tabelas, unidades)
     if anterior.get("assinatura") == assinatura:
-        return dict(anterior)
+        return {**anterior, **do_memorial}
     nos, nos_apoiados = _ler_nos(tabelas["Nós"], unidades)
     barras, corpos, configuracoes = _ler_barras(tabelas["Barras"], unidades, nos)
     casos = _ler_casos(tabelas, unidades)
@@ -1430,6 +1465,7 @@ def importar(
             "deflexoes": deflexoes,
             "deflexoes_envoltorias": envoltorias_das_deflexoes,
             "reacoes": am.para_dicionario(reacoes),
+            **do_memorial,
             "geometria": ld.para_dicionario(
                 ld.GeometriaDoModelo(
                     tuple(corpos.values()),

@@ -483,7 +483,11 @@ def _importacao(projeto: Mapping[str, Any], anterior: Mapping[str, Any], chave: 
                 tipo: {"cabecalho": _cabecalho(s.tabela, s.cabecalho), "colunas": dict(s.colunas)}
                 for tipo, s in selecoes.items()
             }
-            if robot.ativo(projeto) and modelo["assinatura"] == anterior.get("assinatura"):
+            if (
+                robot.ativo(projeto)
+                and modelo["assinatura"] == anterior.get("assinatura")
+                and all(modelo.get(k) == anterior.get(k) for k in ("cargas", "apoios_robot"))
+            ):
                 st.info("Esta remessa já está gravada neste projeto.")
                 return
             st.session_state[chave_lista] = []

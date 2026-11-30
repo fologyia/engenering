@@ -651,8 +651,13 @@ def projetar(
     perfil_real: bool = True,
     chao: bool = True,
     rotulos_maximos: int = 12,
+    tamanho_dos_rotulos: float = 10.0,
 ) -> Desenho2D:
-    """A cena vista do azimute e da elevação dados, pronta para desenhar."""
+    """A cena vista do azimute e da elevação dados, pronta para desenhar.
+
+    ``tamanho_dos_rotulos`` vale para os números das barras e os valores das cargas (o memorial
+    aumenta nas elevações estreitas, para lerem impressas)."""
+    tr = tamanho_dos_rotulos
     cena, avisos = _limpar(cena)
     pontos = _pontos_da_cena(cena)
     area = (40.0, 80.0, largura - 40.0, altura - 64.0)
@@ -842,7 +847,8 @@ def projetar(
             itens.append(Linha2D(cauda_a, cauda_b, c.cor, 1.1))
         if c.rotulo:
             x, y = caudas[len(caudas) // 2]
-            itens.append(Etiqueta2D(*rotulos.lugar(x, y - 12, c.rotulo, 9.5), c.rotulo, c.cor, 9.5))
+            tc = 0.95 * tr
+            itens.append(Etiqueta2D(*rotulos.lugar(x, y - 12, c.rotulo, tc), c.rotulo, c.cor, tc))
     # Setas concentradas e reações.
     for s in cena.setas:
         direcao = _unitario(s.vetor)
@@ -877,10 +883,10 @@ def projetar(
     com_rotulo = sorted((b for b in cena.barras if b.rotulo), key=lambda b: not b.destaque)
     for b in com_rotulo[:rotulos_maximos]:
         x, y = t(_escala(_soma(b.inicio, b.fim), 0.5))
-        lx, ly = rotulos.lugar(x, y - 16, b.rotulo, 10)
+        lx, ly = rotulos.lugar(x, y - 16, b.rotulo, tr)
         if abs(ly - (y - 16)) > 1:
             itens.append(Linha2D((x, y), (lx, ly), COR_SUAVE, 0.7, opacidade=0.6))
-        itens.append(Etiqueta2D(lx, ly, b.rotulo, "#c62828" if b.destaque else "#1f2328", 10,
+        itens.append(Etiqueta2D(lx, ly, b.rotulo, "#c62828" if b.destaque else "#1f2328", tr,
                                 "bold" if b.destaque else "normal"))  # fmt: skip
     for texto in cena.textos:
         x, y = t(texto.ponto)

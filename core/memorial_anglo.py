@@ -15,10 +15,10 @@ from typing import Any
 from docx import Document
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
-from docx.shared import Cm
 from docx.table import Table
 from docx.text.paragraph import Paragraph
 
+from core import memorial_anglo_render as mar
 from core.load_cases import ROTULOS_CARGA, UNIDADES_CARGA, fatores_legiveis
 from core.memorial_blocos import blocos_da_secao
 from core.project_report import montar_modelo_relatorio
@@ -63,18 +63,35 @@ _CAPITULOS_EMISSAO = {
     "normas": "Códigos e normas",
     "referencias": "Documentos de referência",
     "premissas": "Premissas de cálculo",
+    # Os quatro seguintes saem do modelo do Robot (core.memorial_estrutura), como num memorial
+    # feito à mão: o que a estrutura é antes das verificações.
+    "materiais": "MATERIAIS UTILIZADOS",
+    "estrutura": "GEOMETRIA DA ESTRUTURA",
     "entradas": "DADOS DE ENTRADA E ESFORÇOS SOLICITANTES DE CÁLCULO",
+    "cargas": "CARREGAMENTOS",
+    "combinacoes": "COMBINAÇÕES DE CARGAS",
     "geometria": "GEOMETRIA ADOTADA E DETALHAMENTO CONSTRUTIVO",
+    "elu": "DIMENSIONAMENTO — VERIFICAÇÃO DOS ELEMENTOS (ELU)",
+    "els": "DESLOCAMENTOS MÁXIMOS (ELS)",
+    "fundacoes": "QUADRO DE CARGAS PARA AS FUNDAÇÕES",
     "placa": "VERIFICAÇÃO DA PLACA DE BASE À COMPRESSÃO E FLEXÃO",
     "ancoragem": "VERIFICAÇÃO DA ANCORAGEM NO CONCRETO",
     "solda": "VERIFICAÇÃO DAS LIGAÇÕES SOLDADAS",
-    "elu": CAPITULOS["elu"],
-    "els": CAPITULOS["els"],
     "ligacoes": CAPITULOS["ligacoes"],
     "acessos": CAPITULOS["acessos"],
     "resumo": "QUADRO RESUMO DE VERIFICAÇÕES E NOTAS EXECUTIVAS DE MONTAGEM",
     "anexos": CAPITULOS["anexos"],
 }
+#: Capítulos que só existem com o modelo do Robot ativo.
+_CAPITULOS_DO_MODELO = ("materiais", "estrutura", "cargas", "combinacoes", "fundacoes")
+#: Com o modelo, as cargas (vento, esqueleto) vão para Carregamentos e as reações para o quadro
+#: das fundações; sem ele, continuam nos dados de entrada.
+_DESTINOS_COM_MODELO = {"cargas": "cargas", "modelo": "fundacoes"}
+#: Tabelas dos registros que o capítulo de combinações já traz uma vez só.
+_LEGENDAS_DO_CAPITULO_DE_COMBINACOES = (
+    "Casos e combinações do modelo",
+    "Combinações do Autodesk Robot e seus fatores",
+)
 _DESTINOS_EMISSAO = {
     "cargas": "entradas",
     "modelo": "entradas",
@@ -267,6 +284,189 @@ def _solicitacao_e_resistencia(registro: Mapping[str, Any]) -> list[str]:
     ]
 
 
+def _do_solidworks(registro: Mapping[str, Any]) -> bool:
+    """O cálculo foi feito sobre os resultados do SolidWorks (e não do Robot)."""
+    from core.memorial_do_projeto import DO_MODELO_INTEIRO
+
+    entradas = registro.get("entradas") if isinstance(registro.get("entradas"), Mapping) else {}
+    if entradas.get("modelo_robot"):
+        return False
+    if entradas.get("origem_solidworks"):
+        return True
+    return str(registro.get("modulo_id") or "").casefold() in DO_MODELO_INTEIRO
+
+
+def fora_do_memorial(projeto: Mapping[str, Any], ids: list[str]) -> dict[str, str]:
+    """Os registros escolhidos que não entram no memorial, com o motivo: {id: motivo}.
+
+    * o mesmo cálculo registrado de novo: vale o mais novo (as regras de
+      :func:`core.memorial_do_projeto.repetidos`);
+    * o mesmo elemento do modelo do Robot (a mesma barra e o mesmo nó) calculado de novo no mesmo
+      módulo: vale o mais novo;
+    * com o modelo do Robot ativo, os cálculos feitos sobre os resultados do SolidWorks: são de
+      outro modelo da estrutura.
+    """
+    from core import memorial_do_projeto as mdp
+    from core import robot
+
+    escolhidos = [
+        r
+        for r in projeto.get("registros_tecnicos", [])
+        if isinstance(r, Mapping) and str(r.get("id") or "") in set(ids)
+    ]
+    titulos = {str(r["id"]): str(r.get("titulo") or r["id"]) for r in escolhidos}
+    fora: dict[str, str] = {}
+    for antigo, novo in mdp.repetidos(escolhidos).items():
+        fora[antigo] = f"registrado de novo; vale o mais novo («{titulos.get(novo, novo)}»)"
+    por_elemento: dict[tuple[str, ...], list[tuple[int, Mapping[str, Any]]]] = {}
+    for posicao, r in enumerate(escolhidos):
+        entradas = r.get("entradas") if isinstance(r.get("entradas"), Mapping) else {}
+        if not entradas.get("modelo_robot") or not (
+            entradas.get("barra_robot") or entradas.get("no_robot") not in (None, "")
+        ):
+            continue
+        chave = (
+            str(r.get("modulo_id") or ""),
+            str(entradas.get("modelo_robot")),
+            str(entradas.get("barra_robot") or ""),
+            str(entradas.get("no_robot") if entradas.get("no_robot") is not None else ""),
+        )
+        por_elemento.setdefault(chave, []).append((posicao, r))
+    for itens in por_elemento.values():
+        itens.sort(key=lambda par: (str(par[1].get("criado_em") or ""), par[0]))
+        novo = str(itens[-1][1]["id"])
+        for _, antigo in itens[:-1]:
+            fora.setdefault(
+                str(antigo["id"]),
+                f"o mesmo elemento do modelo calculado de novo; vale o mais novo "
+                f"(«{titulos.get(novo, novo)}»)",
+            )
+    if robot.ativo(projeto):
+        for r in escolhidos:
+            if _do_solidworks(r):
+                fora.setdefault(
+                    str(r["id"]),
+                    "feito sobre os resultados do SolidWorks; o projeto usa o modelo do Robot",
+                )
+    return fora
+
+
+def _premissas_do_modelo(projeto: Mapping[str, Any]) -> dict[str, str]:
+    from core import memorial_estrutura as me
+
+    try:
+        return me.premissas_do_modelo(projeto)
+    except (ArithmeticError, KeyError, TypeError, ValueError):
+        return {}
+
+
+def _programas(projeto: Mapping[str, Any], contexto: Mapping[str, Any]) -> list[list[str]]:
+    """Os programas e planilhas do memorial, uma linha curta por programa."""
+    from core import robot
+
+    linhas = []
+    if robot.ativo(projeto):
+        modelo = robot.modelo_do_projeto(projeto)
+        linhas.append(
+            [
+                "Autodesk Robot Structural Analysis",
+                VAZIO,
+                "Análise do modelo: esforços, reações e deslocamentos",
+                f"Modelo {modelo.get('nome') or '—'}, revisão {modelo.get('revisao') or '—'}",
+            ]
+        )
+    elif projeto.get("esforcos_do_modelo"):
+        linhas.append(
+            ["SolidWorks Simulation", VAZIO, "Análise do modelo: esforços e reações", VAZIO]
+        )
+    linhas.append(
+        [
+            "Mecânica Toolkit",
+            VAZIO,
+            "Verificações deste memorial (ABNT NBR 8800 e critério Anglo)",
+            _texto(contexto.get("validacao")),
+        ]
+    )
+    return linhas
+
+
+def _preencher_premissas(textos: list[str], info: Mapping[str, str]) -> list[str]:
+    """As premissas do modelo Anglo com o que o modelo estrutural já diz no lugar dos colchetes."""
+    if not info:
+        return textos
+    saida = []
+    for texto in textos:
+        if "[programa]" in texto and info.get("programa"):
+            texto = texto.replace("[programa]", info["programa"])
+            if info.get("modelo"):
+                texto = texto.replace("[pórtico espacial/plano]", info["modelo"])
+            if info.get("analise"):
+                texto = texto.replace("[elástica de 1ª/2ª ordem]", info["analise"])
+        if "[descrever]" in texto and info.get("sistema"):
+            texto = re.sub(
+                r"\[descrever\]\. Estabilidade transversal por \[[^\]]*\] e longitudinal por "
+                r"\[[^\]]*\]\.",
+                f"{info['sistema']}. Estabilidade na direção X por {info['estabilidade_x']} e na "
+                f"direção Y por {info['estabilidade_y']}.",
+                texto,
+            )
+        if "[rotuladas/engastadas]" in texto and info.get("bases"):
+            texto = texto.replace("[rotuladas/engastadas]", info["bases"])
+        if "[considerada / não aplicável]" in texto:
+            texto = texto.replace(
+                "[considerada / não aplicável]", info.get("temperatura") or "não aplicável"
+            )
+        saida.append(texto)
+    return saida
+
+
+def _conclusao(registros: list[Mapping[str, Any]], maior: str, contexto: Mapping) -> list[str]:
+    """A conclusão pelo resultado dos cálculos: o que não atende vem primeiro e trava a liberação."""
+    from core.memorial_verificacoes import extrair_linhas
+
+    reprovados = []
+    atencao = 0
+    for r in registros:
+        linhas = extrair_linhas(r) or []
+        nomes = list(dict.fromkeys(l.nome for l in linhas if l.status == "NÃO OK"))
+        atencao += sum(1 for l in linhas if l.status == "ALERTA")
+        if nomes or str(r.get("status") or "").casefold() in {"não atende", "reprovado"}:
+            mostrar = ", ".join(nomes[:4]) + (f" e mais {len(nomes) - 4}" if len(nomes) > 4 else "")
+            reprovados.append(
+                f"{r.get('titulo') or 'Cálculo'}" + (f" ({mostrar})" if mostrar else "")
+            )
+    textos = []
+    if reprovados:
+        textos.append(
+            "Os cálculos deste memorial mostram verificações que não atendem: "
+            + "; ".join(reprovados)
+            + ". A estrutura não está liberada para fabricação enquanto esses elementos não forem "
+            "revistos e verificados de novo."
+        )
+    elif registros:
+        textos.append(
+            "Os cálculos deste memorial mostram que os elementos verificados atendem aos critérios "
+            "de resistência (ELU) e de deslocamento (ELS) das normas citadas, para as cargas e as "
+            "combinações consideradas."
+        )
+    if maior:
+        textos.append(maior)
+    if atencao:
+        textos.append(
+            f"{atencao} verificação(ões) ficaram em atenção: estão indicadas em cada capítulo, em "
+            "«Conferir antes de emitir»."
+        )
+    geral = _texto(contexto.get("conclusao_geral"))
+    if geral != VAZIO and not geral.startswith("Foram selecionados"):
+        textos.append(geral)
+    if registros:
+        textos.append(
+            "As verificações valem para as condições de carregamento consideradas neste memorial; "
+            "alteração da geometria, mudança de uso ou acréscimo de cargas exigem nova verificação."
+        )
+    return textos
+
+
 def montar_modelo_anglo(projeto, *, registros_ids=None, metadata_extra=None):
     """Compõe o Word e a prévia com o mesmo conjunto de dados."""
     metadata_extra = dict(metadata_extra or {})
@@ -291,6 +491,22 @@ def montar_modelo_anglo(projeto, *, registros_ids=None, metadata_extra=None):
     if registros_ids is not None:
         presentes = set(ids)
         ids = [str(v) for v in registros_ids if str(v) in presentes]
+    fora = fora_do_memorial(projeto, ids)
+    titulos_dos_registros = {
+        str(r.get("id")): str(r.get("titulo") or r.get("id"))
+        for r in projeto.get("registros_tecnicos", [])
+        if isinstance(r, Mapping)
+    }
+    fora_do_memorial_anglo = [
+        (titulos_dos_registros.get(i, i), motivo) for i, motivo in fora.items()
+    ]
+    ids = [i for i in ids if i not in fora]
+    from core import robot
+
+    com_modelo = robot.ativo(projeto) and bool(
+        robot.modelo_do_projeto(projeto).get("nos")
+        and robot.modelo_do_projeto(projeto).get("barras")
+    )
     modelo = montar_modelo_relatorio(
         projeto,
         secoes_incluidas=["registros", "plano_calculo", "conclusao"],
@@ -323,9 +539,7 @@ def montar_modelo_anglo(projeto, *, registros_ids=None, metadata_extra=None):
         "normas": _linhas(normas, "codigo", "titulo", "edicao", "escopo"),
         "criterios": [[_texto(anglo.get("criterio_cliente")), VAZIO, VAZIO]],
         "documentos": _linhas(documentos, "codigo", "titulo", "revisao"),
-        "programas": [
-            [_texto(contexto.get("modelo")), VAZIO, VAZIO, _texto(contexto.get("validacao"))]
-        ],
+        "programas": _programas(projeto, contexto),
         "materiais": [
             [
                 _texto(m.get("aplicabilidade")),
@@ -414,10 +628,9 @@ def montar_modelo_anglo(projeto, *, registros_ids=None, metadata_extra=None):
         "224": [contexto.get("vinculos")],
         "251": [contexto.get("validacao")],
         "els": [contexto.get("servico")],
-        "conclusao": [
-            *([modelo["maior_aproveitamento"]] if modelo.get("maior_aproveitamento") else []),
-            contexto.get("conclusao_geral"),
-        ],
+        "conclusao": _conclusao(
+            list(modelo["registros"]), modelo.get("maior_aproveitamento") or "", contexto
+        ),
         "532": [contexto.get("recomendacoes")],
     }
     registros = {str(r["id"]): r for r in modelo["registros"] if r.get("id")}
@@ -480,14 +693,21 @@ def montar_modelo_anglo(projeto, *, registros_ids=None, metadata_extra=None):
     }
     if layout == "emissao":
         grupos = {chave: [] for chave in _CAPITULOS_EMISSAO}
+        destinos = {**_DESTINOS_EMISSAO, **(_DESTINOS_COM_MODELO if com_modelo else {})}
         for destino, secoes in calculos.items():
-            grupos[_DESTINOS_EMISSAO.get(destino, _GRUPOS.get(destino, destino))].extend(secoes)
+            grupos[destinos.get(destino, _GRUPOS.get(destino, destino))].extend(secoes)
+        sempre = {"escopo", "normas", "referencias", "premissas", "resumo"}
+        # Com o modelo, a geometria e os dados de entrada saem dos capítulos do modelo; sem ele,
+        # ficam os quadros do modelo Anglo para preencher.
+        sempre |= (
+            set(_CAPITULOS_DO_MODELO) - {"fundacoes"} if com_modelo else {"entradas", "geometria"}
+        )
         capitulos = {
             chave: titulo
             for chave, titulo in _CAPITULOS_EMISSAO.items()
-            if chave
-            in {"escopo", "normas", "referencias", "premissas", "entradas", "geometria", "resumo"}
+            if chave in sempre
             or grupos[chave]
+            or (com_modelo and chave in {"elu", "els", "fundacoes"})
             or (
                 not ids
                 and chave in {"placa", "ancoragem", "solda"}
@@ -506,8 +726,19 @@ def montar_modelo_anglo(projeto, *, registros_ids=None, metadata_extra=None):
         "tabelas_anglo": tabelas,
         "calculos_anglo": calculos,
         "excluidos_anglo": excluidos,
+        "fora_do_memorial_anglo": fora_do_memorial_anglo,
         "grupos_anglo": grupos,
         "historico_anglo": anteriores,
+        # O modelo estrutural para os capítulos que o Word desenha (figuras só na hora de gerar).
+        "com_modelo_anglo": com_modelo,
+        "premissas_do_modelo_anglo": _premissas_do_modelo(projeto) if com_modelo else {},
+        "projeto_do_modelo_anglo": {
+            robot.CAMPO: projeto.get(robot.CAMPO),
+            robot.CAMPO_ORIGEM: projeto.get(robot.CAMPO_ORIGEM),
+            "descricao": projeto.get("descricao"),
+        }
+        if com_modelo
+        else None,
     }
 
 
@@ -544,37 +775,34 @@ def _inserir_texto(doc, antes, texto, estilo="AFB_PADRAO"):
     return p
 
 
-def _render_calculo(doc, antes, secao, nivel):
-    _inserir_texto(
-        doc, antes, re.sub(r"^\d+(?:\.\d+)*\s+", "", secao["titulo"]), f"Heading {nivel}"
+def _render_calculo(doc, antes, secao, nivel, numeracao=None, *, pular_tabela=None):
+    """Um cálculo (ou uma seção dos capítulos do modelo) com o título no ``nivel`` dado; título
+    vazio (ou ``nivel`` 0) entra direto no capítulo, sem subtítulo."""
+    titulo = re.sub(r"^\d+(?:\.\d+)*\s+", "", str(secao.get("titulo") or ""))
+    if titulo and nivel:
+        _inserir_texto(
+            doc, antes, titulo, f"Heading {nivel}"
+        ).paragraph_format.keep_with_next = True
+    mar.inserir_blocos(
+        doc,
+        antes,
+        blocos_da_secao(secao),
+        numeracao if numeracao is not None else mar.Numeracao(),
+        pular_tabela=pular_tabela or (lambda _b: False),
     )
-    for bloco in blocos_da_secao(secao):
-        tipo = bloco["tipo"]
-        if tipo == "tabela":
-            if bloco.get("legenda"):
-                _inserir_texto(doc, antes, bloco["legenda"], "Caption")
-            tabela = doc.add_table(
-                rows=2, cols=len(bloco["cabecalhos"]), style="AA Factsheet Table"
-            )
-            for cell, valor in zip(tabela.rows[0].cells, bloco["cabecalhos"], strict=True):
-                _celula(cell, valor)
-            repetir = OxmlElement("w:tblHeader")
-            tabela.rows[0]._tr.get_or_add_trPr().append(repetir)
-            _preencher_tabela(tabela, bloco["linhas"])
-            antes.addprevious(tabela._tbl)
-        elif tipo == "imagem" and bloco.get("png"):
-            p = _inserir_texto(doc, antes, "")
-            p.clear()
-            p.add_run().add_picture(BytesIO(bloco["png"]), width=Cm(15))
-            if bloco.get("legenda"):
-                _inserir_texto(doc, antes, bloco["legenda"], "Caption")
-        elif tipo in {"bullets", "passos"}:
-            for item in bloco.get("itens", []):
-                _inserir_texto(doc, antes, item)
-        elif bloco.get("texto"):
-            _inserir_texto(
-                doc, antes, " ".join(filter(None, [bloco.get("rotulo"), bloco["texto"]]))
-            )
+
+
+def _capitulos_do_modelo(modelo):
+    """Os capítulos do modelo do Robot (com as figuras), ou vazio sem o modelo."""
+    projeto = modelo.get("projeto_do_modelo_anglo")
+    if not projeto:
+        return {}
+    from core import memorial_estrutura as me
+
+    try:
+        return me.capitulos(projeto)
+    except (ArithmeticError, KeyError, TypeError, ValueError):
+        return {}
 
 
 def _render_emissao(doc, modelo, referencia):
@@ -600,7 +828,18 @@ def _render_emissao(doc, modelo, referencia):
         doc.element.body.remove(elemento)
     dados = modelo["tabelas_anglo"]
     textos = modelo["textos_anglo"]
-    numero_quadro = 0
+    numeracao = mar.Numeracao()
+    do_modelo = _capitulos_do_modelo(modelo)
+
+    def sem_repetir(bloco):
+        # Os casos e as combinações vão uma vez só, no capítulo de combinações.
+        return bool(do_modelo) and str(bloco.get("legenda") or "").startswith(
+            _LEGENDAS_DO_CAPITULO_DE_COMBINACOES
+        )
+
+    def secoes(chave, nivel=2):
+        for secao in do_modelo.get(chave, []):
+            _render_calculo(doc, fim, secao, nivel if secao.get("nivel") else 0, numeracao)
 
     def titulo(texto, nivel=2):
         _inserir_texto(doc, fim, texto, f"Heading {nivel}")
@@ -621,13 +860,15 @@ def _render_emissao(doc, modelo, referencia):
                 Paragraph(referencia.element.body[i], referencia).text
                 for i in _TEXTOS_PADRAO[chaves[0]]
             ]
+        if chaves[0] == "premissas":
+            linhas = _preencher_premissas(
+                [str(x) for x in linhas], modelo.get("premissas_do_modelo_anglo") or {}
+            )
         for linha in linhas or [VAZIO]:
             paragrafo(linha)
 
     def quadro(chave, linhas, nome, *, padrao=None):
-        nonlocal numero_quadro
-        numero_quadro += 1
-        legenda = _inserir_texto(doc, fim, f"Tabela {numero_quadro}. {nome}.", "Caption")
+        legenda = _inserir_texto(doc, fim, numeracao.tabela(f"{nome}."), "Caption")
         legenda.paragraph_format.keep_with_next = True
         if not _tem_dados(linhas) and padrao is not None:
             paragrafo(_ROTULO_REFERENCIA).paragraph_format.keep_with_next = True
@@ -637,6 +878,7 @@ def _render_emissao(doc, modelo, referencia):
         node = quadros[chave]
         fim.addprevious(node)
         _preencher_tabela(Table(node, doc), linhas)
+        mar.paginar(Table(node, doc))
 
     for chave, nome in modelo["capitulos_anglo"].items():
         titulo(nome, 1)
@@ -682,6 +924,16 @@ def _render_emissao(doc, modelo, referencia):
             quadro("documentos", dados["documentos"], "Desenhos e documentos do projeto")
             titulo("Programas e planilhas de cálculo")
             quadro("programas", dados["programas"], "Programas e planilhas de cálculo")
+            if do_modelo and dados["fontes_robot"]:
+                _render_calculo(
+                    doc,
+                    fim,
+                    {"titulo": "", "tabelas": dados["fontes_robot"]},
+                    0,
+                    numeracao,
+                )
+        elif chave in ("materiais", "estrutura", "cargas", "combinacoes"):
+            secoes(chave)
         elif chave == "premissas":
             trecho("premissas", padrao=True)
         elif chave == "entradas":
@@ -712,6 +964,7 @@ def _render_emissao(doc, modelo, referencia):
                         "tabelas": dados["modelo_estrutural"],
                     },
                     2,
+                    numeracao,
                 )
             else:
                 titulo("Esforços solicitantes críticos nos apoios")
@@ -735,9 +988,32 @@ def _render_emissao(doc, modelo, referencia):
                     fim,
                     {"titulo": "Dados do Autodesk Robot", "tabelas": dados["fontes_robot"]},
                     2,
+                    numeracao,
                 )
         elif chave == "geometria":
             trecho("126", "224", "251")
+        elif chave == "elu":
+            secoes("grupos")
+        elif chave == "els":
+            if not modelo["grupos_anglo"]["els"]:
+                secoes("deslocamentos")
+        elif chave == "fundacoes":
+            apoios = next(
+                (
+                    t
+                    for t in dados["modelo_estrutural"]
+                    if str(t.get("legenda", "")).startswith("Esforços nos apoios")
+                ),
+                None,
+            )
+            if apoios:
+                _render_calculo(
+                    doc,
+                    fim,
+                    {"titulo": "Esforços nos apoios por combinação (ELU)", "tabelas": [apoios]},
+                    2,
+                    numeracao,
+                )
         elif chave == "resumo":
             quadro("resumo", dados["quadro_emissao"], "Resumo das verificações")
             if "montagem" not in modelo["omitidos_anglo"]:
@@ -748,7 +1024,7 @@ def _render_emissao(doc, modelo, referencia):
         elif chave == "anexos":
             for codigo, titulo_doc, revisao in dados["documentos"]:
                 paragrafo(f"{codigo} · {titulo_doc} · Rev. {revisao}")
-        elif not modelo["grupos_anglo"][chave]:
+        elif not modelo["grupos_anglo"][chave] and chave in _CAMPOS_VERIFICACAO_EMISSAO:
             for subtitulo in _CAMPOS_VERIFICACAO_EMISSAO[chave]:
                 titulo(subtitulo)
                 identificacao = paragrafo(f"Elemento: {VAZIO}. Combinação: {VAZIO}.")
@@ -759,7 +1035,7 @@ def _render_emissao(doc, modelo, referencia):
                 metodo.paragraph_format.keep_with_next = True
                 paragrafo(f"Conclusão: {VAZIO}.")
         for calculo in modelo["grupos_anglo"][chave]:
-            _render_calculo(doc, fim, calculo, 2)
+            _render_calculo(doc, fim, calculo, 2, numeracao, pular_tabela=sem_repetir)
 
 
 def gerar_word_anglo(modelo) -> bytes:

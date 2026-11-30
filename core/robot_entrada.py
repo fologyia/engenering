@@ -36,6 +36,8 @@ TIPOS = {
     "Deslocamentos": "Deslocamentos dos nós",
     "Deflexões": "Deflexões das barras",
     "Membros": "Membros (comprimentos de flambagem)",
+    "Cargas": "Cargas lançadas (figuras do memorial)",
+    "Apoios": "Condições de apoio",
 }
 OBRIGATORIOS = ("Nós", "Barras", "Casos", "Esforços", "Reações")
 
@@ -51,6 +53,9 @@ ONDE_NO_ROBOT = {
     "Deflexões": "Resultados → Deflexões, aba Valores, com as envoltórias ELS+ e ELS− (para a "
     "flecha das vigas).",
     "Membros": "Relatório completo: Membros - definição (Ly e Lz de cada barra).",
+    "Cargas": "Relatório completo: tabela de cargas (para o memorial desenhar cada carregamento).",
+    "Apoios": "Relatório completo: Apoios (para o memorial dizer se as bases são rotuladas ou "
+    "engastadas).",
 }
 
 OK = "ok"
