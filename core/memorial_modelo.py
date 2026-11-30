@@ -487,7 +487,13 @@ def quadros_anglo(
         elemento = f"{tipo} {perfil}: barras {_lista_compacta(ids)}"
         travamentos.append([elemento, "Forte (x)", _mm(lx), "KL informado", "—", "—"])
         travamentos.append([elemento, "Fraco (y)", _mm(ly), "KL informado", "—", "—"])
-    casos = [[l[0], l[2], l[3], l[4] if len(l) > 4 else "—"] for l in dados["casos"]["linhas"]]
+    # Robot: ID, legenda, nome, natureza, análise; SolidWorks: código, estudo, arquivo.
+    casos = [
+        [l[0], l[2], l[3], l[4] if len(l) > 4 else "—"]
+        if len(l) >= 4
+        else [l[0], l[1] if len(l) > 1 else "—", dados["programa"], l[2] if len(l) > 2 else "—"]
+        for l in dados["casos"]["linhas"]
+    ]
     combinacoes = (dados.get("combinacoes") or {}).get("linhas", [])
     elu = [l for l in combinacoes if "ELU" in str(l[0]).upper() or "ELU" in str(l[1]).upper()]
     els = [l for l in combinacoes if l not in elu]

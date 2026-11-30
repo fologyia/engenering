@@ -602,7 +602,16 @@ def montar_modelo_anglo(projeto, *, registros_ids=None, metadata_extra=None):
     if estrutural:
         # O modelo ativo (Robot ou SolidWorks) preenche os quadros de casos, combinações, perfis,
         # travamentos, reações e barras; o cadastro manual de casos fica para quem não tem modelo.
-        quadros_do_modelo = mmod.quadros_anglo(projeto, estrutural)
+        try:
+            quadros_do_modelo = mmod.quadros_anglo(projeto, estrutural)
+        except Exception as erro:  # noqa: BLE001 - um quadro estragado não derruba o memorial
+            from core import diagnostico as dg
+
+            if dg.levantar_erros():
+                raise
+            dg.gravar(dg.ocorrencia_de_falha("Memorial Anglo · quadros do modelo", erro))
+            # Os quadros ficam vazios: saem "[a preencher]" no Word, como o resto do molde.
+            quadros_do_modelo = {"perfis": []}
         tabelas.update({k: v for k, v in quadros_do_modelo.items() if v})
         if not tabelas["geometria_emissao"] and quadros_do_modelo["perfis"]:
             tabelas["geometria_emissao"] = [

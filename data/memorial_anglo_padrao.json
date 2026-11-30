@@ -1,0 +1,38 @@
+{
+  "_sobre": "Textos que o Memorial de cálculo (perfil Anglo) usa por padrão: preenchem os campos vazios e o botão 'Preencher com o padrão' troca todos. Edite aqui para mudar o padrão.",
+  "contexto_estrutural": {
+    "sistema": "Estrutura metálica destinada à adequação do acesso aos reservatórios de Simões Lavrinha, no município de Congonhas do Norte – MG. O sistema estrutural é constituído por um pórtico espacial, com vigas, pilares e contraventamentos nas direções X e Y. A estrutura apresenta dimensões em planta de 1,79 × 1,49 m e altura de 10,30 m, com plataformas nas elevações de 2,58 m, 5,15 m, 7,73 m e 10,30 m. O modelo é composto por 20 nós e 52 barras, utilizando perfis W 200 × 22,5, W 200 × 15, W 150 × 13 e L 64 × 64 × 6,1.",
+    "vinculos": "A estrutura possui quatro apoios, com vinculação descrita no memorial como rotulada, apresentando restrições nos graus de liberdade UX, UY, UZ e RZ. A estabilidade nas direções X e Y é proporcionada pelo sistema de contraventamento. O tipo de vinculação entre vigas e pilares não está integralmente definido nas premissas de cálculo.",
+    "acoes": "Foram considerados os seguintes carregamentos:\n- Peso próprio da estrutura metálica, calculado pelo programa com fator de 1,10;\n- Carga permanente distribuída de 0,36 kN/m;\n- Sobrecarga de utilização de 5,00 kN/m²;\n- Variação uniforme de temperatura de ±10 °C;\n- Ações do vento nas direções X+, X−, Y+ e Y−, simuladas pelo programa de cálculo, considerando velocidade de 35 m/s.",
+    "combinacoes": "As combinações de ações seguem a ABNT NBR 8800 e a ABNT NBR 8681. Foram consideradas 135 combinações de carregamento, sendo 87 referentes aos Estados Limites Últimos (ELU) e 48 aos Estados Limites de Serviço (ELS). As combinações de ELU foram utilizadas nas verificações de resistência das barras e ligações, enquanto as combinações de ELS foram utilizadas nas verificações dos deslocamentos.",
+    "modelo": "A análise estrutural foi desenvolvida no Autodesk Robot Structural Analysis 2027, utilizando um modelo de pórtico espacial com análise elástica de primeira ordem, conforme as premissas do memorial. As verificações complementares foram realizadas por meio do Mecânica Toolkit. O dimensionamento segue o método dos estados limites, utilizando o Sistema Internacional de Unidades, com grandezas expressas em kN, kN·m, mm e MPa.",
+    "servico": "Os deslocamentos foram avaliados considerando as combinações de serviço do modelo estrutural. Foram adotados os limites H/400 para deslocamentos horizontais das colunas ao nível das plataformas e L/350 para deslocamentos verticais das vigas de piso principais, conforme as Tabelas 3 e 4 do critério Anglo American. Foram verificados 32 elementos, sem ocorrência de deslocamentos superiores aos limites admissíveis. A análise de vibrações não está informada no memorial.",
+    "validacao": "O modelo estrutural considera as características geométricas, propriedades dos materiais, seções das barras, condições de apoio e carregamentos apresentados no memorial de cálculo. As verificações são restritas às condições e premissas consideradas na análise. O dimensionamento das fundações encontra-se fora do escopo, sendo fornecidas as reações nos apoios por caso de carregamento, sem combinação e sem majoração.",
+    "conclusao_geral": "Com base nas análises e verificações apresentadas neste memorial de cálculo, conclui-se que a estrutura metálica apresenta comportamento estrutural satisfatório para as condições de carregamento e premissas de projeto consideradas.\n\nAs verificações das barras, placas de base, chumbadores, ligações parafusadas e soldadas apresentaram resultados satisfatórios, não sendo identificada, nas verificações realizadas, a necessidade de reforço ou redimensionamento desses componentes.\n\nA solução estrutural adotada é considerada tecnicamente adequada à finalidade prevista, atendendo aos critérios de resistência e deslocamento estabelecidos no memorial, fundamentados na ABNT NBR 8800 e nas demais referências normativas e critérios de projeto aplicáveis.",
+    "recomendacoes": "A validade desta análise está condicionada ao atendimento integral das especificações de projeto, incluindo as características dos materiais, dimensões dos perfis, disposição dos contraventamentos, detalhes das ligações, condições de apoio e procedimentos de fabricação e montagem.\n\nEventuais alterações na geometria, nos carregamentos, nas condições de vinculação ou na configuração estrutural deverão ser submetidas à avaliação da engenharia."
+  },
+  "identificacao": {
+    "titulo": "Memória de cálculo estrutural",
+    "subtitulo": "Adequação da escada marinheiro – Simões Lavrinho",
+    "codigo": "AOP-0380000-06-AAB-CP0000-5140-ST-CA-00001",
+    "revisao": "0",
+    "responsavel": "Gabriel Francisco Soares Batista",
+    "verificador": "Fredy Pereira Carvalho",
+    "aprovador": "Fredy Pereira Carvalho",
+    "situacao": "Para aprovação",
+    "emissao": "30/11/2026"
+  },
+  "anglo": {
+    "layout": "emissao",
+    "numero_anglo": "AOP-0380000-06-AAB-CP0000-5140-ST-CA-00001",
+    "numero_contratada": "",
+    "fase": "Executivo – EXEC",
+    "descricao_revisao": "NTI 3800 – Emissão do memorial de cálculo – Para aprovação",
+    "criterio_cliente": "AA-BR-DPST-DR-0001",
+    "cargo_responsavel": "Engenheiro Mecânico",
+    "cargo_verificador": "Engenheiro de Projetos e Prontidão Operacional Sênior",
+    "cargo_aprovador": "Engenheiro de Projetos e Prontidão Operacional Sênior",
+    "finalidade": "IFA",
+    "nao_aplicaveis": []
+  }
+}

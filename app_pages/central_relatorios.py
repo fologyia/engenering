@@ -14,8 +14,10 @@ from components.project_tools import (
     registrar_gravacao_vista,
     sincronizar_projeto_ativo,
 )
+from components.robustez import registrar_falha
 from components.ui import cabecalho_pagina
 from core import memorial_do_projeto as mdp
+from core import memorial_padrao as mpad
 from core.memorial_anglo import (
     CAPITULOS,
     FINALIDADES,
@@ -272,8 +274,23 @@ _metadata_rapida = {
 
 _rapido_anglo = _perfil_rapido == PERFIL_ANGLO
 if _rapido_anglo:
-    _metadata_rapida["anglo"] = _config_projeto.get("anglo") or {}
-    _metadata_rapida["titulo"] = _ident_projeto.get("titulo") or projeto["nome"]
+    # O que estiver vazio na configuração salva sai com o preenchimento padrão do memorial Anglo.
+    _metadata_rapida.update(
+        {
+            chave: valor
+            for chave, valor in mpad.completar("identificacao", _ident_projeto).items()
+            if chave in _metadata_rapida and mpad.vazio(_ident_projeto.get(chave))
+        }
+    )
+    _metadata_rapida["anglo"] = mpad.completar("anglo", _config_projeto.get("anglo"))
+    _metadata_rapida["contexto_estrutural"] = mpad.completar(
+        "contexto_estrutural", _config_projeto.get("contexto_estrutural")
+    )
+    _metadata_rapida["titulo"] = (
+        _metadata_rapida["titulo"]
+        if not mpad.vazio(_ident_projeto.get("titulo"))
+        else (mpad.padrao("identificacao").get("titulo") or projeto["nome"])
+    )
     _metadata_rapida["codigo"] = (
         _metadata_rapida["anglo"].get("numero_anglo") or _metadata_rapida["codigo"]
     )
@@ -580,6 +597,45 @@ if perfil_anglo:
     st.caption(
         "A sequência de capítulos segue o modelo Anglo. Indique os capítulos não aplicáveis na identificação."
     )
+    # Os campos vazios já saem com o padrão; o botão troca todos (inclusive os já escritos) pelo
+    # preenchimento padrão do memorial Anglo, para revisar antes de gerar.
+    if st.button(
+        "Preencher com o padrão do memorial Anglo",
+        icon=":material/auto_fix_high:",
+        key=f"padrao_anglo_{projeto['id']}",
+        help=(
+            "Troca os textos da concepção, a identificação do documento e a identificação Anglo "
+            "pelo preenchimento padrão (arquivo data/memorial_anglo_padrao.json). Confira e salve "
+            "o rascunho ou gere o Word."
+        ),
+    ):
+        _pid = projeto["id"]
+        for _chave, _valor in mpad.padrao("contexto_estrutural").items():
+            st.session_state[f"contexto_{_chave}_{_pid}"] = _valor
+        _ident_padrao = mpad.padrao("identificacao")
+        for _chave, _prefixo in (
+            ("titulo", "titulo_memorial"),
+            ("subtitulo", "subtitulo_memorial"),
+            ("codigo", "codigo_memorial"),
+            ("revisao", "revisao_memorial"),
+            ("responsavel", "responsavel_memorial"),
+            ("verificador", "verificador_memorial"),
+            ("aprovador", "aprovador_memorial"),
+            ("situacao", "situacao_memorial"),
+        ):
+            if _chave in _ident_padrao:
+                st.session_state[f"{_prefixo}_{_pid}"] = _ident_padrao[_chave]
+        if _ident_padrao.get("emissao"):
+            st.session_state[f"emissao_memorial_{_pid}"] = _data_salva(_ident_padrao["emissao"])
+        for _chave, _valor in mpad.padrao("anglo").items():
+            if _chave == "finalidade" and _valor not in (*FINALIDADES, "IAP"):
+                continue
+            if _chave == "nao_aplicaveis":
+                _valor = [c for c in _valor if c in OPCIONAIS]
+            if _chave == "layout" and _valor not in LAYOUTS_ANGLO:
+                continue
+            st.session_state[f"anglo_{_chave}_{_pid}"] = _valor
+        st.toast("Campos preenchidos com o padrão do memorial Anglo; confira antes de gerar.")
 else:
     selecoes = st.multiselect(
         "Seções incluídas",
@@ -688,6 +744,8 @@ contexto_estrutural = dict(contexto_salvo)
 _base_carregamentos = projeto.get("base_projeto", {}).get("base_carregamentos", "")
 if _base_carregamentos:
     contexto_estrutural.setdefault("acoes", _base_carregamentos)
+if perfil_anglo:
+    contexto_estrutural = mpad.completar("contexto_estrutural", contexto_estrutural)
 if "contexto_estrutural" in selecoes:
     with st.expander("Concepção e análise estrutural", expanded=True):
         st.caption(
@@ -796,6 +854,8 @@ if "contexto_estrutural" in selecoes:
 # título, subtítulo e situação a cada emissão era trabalho repetido que o
 # projeto já tinha condições de lembrar.
 _identificacao_salva = config_salva.get("identificacao", {})
+if perfil_anglo:
+    _identificacao_salva = mpad.completar("identificacao", _identificacao_salva)
 _situacoes = ["Para revisão", "Para aprovação", "Emitido", "Preliminar"]
 _situacao_salva = _identificacao_salva.get("situacao", _situacoes[0])
 
@@ -862,6 +922,7 @@ with st.expander("Identificação e controle do documento", expanded=True):
 
 config_anglo = dict(config_salva.get("anglo") or {})
 if perfil_anglo:
+    config_anglo = mpad.completar("anglo", config_anglo)
     with st.expander("Identificação Anglo e finalidade da emissão", expanded=True):
         config_anglo["layout"] = st.selectbox(
             "Formato do memorial Anglo",
@@ -943,16 +1004,34 @@ configuracao_rascunho.update(
         | {"codigo": codigo_documento},
     }
 )
-if perfil_anglo:
-    modelo = montar_modelo_anglo(projeto, registros_ids=ids_registros, metadata_extra=metadata)
-else:
-    modelo = montar_modelo_relatorio(
-        projeto,
-        secoes_incluidas=selecoes,
-        registros_ids=ids_registros,
-        metadata_extra=metadata,
-        somente_capitulos=somente_capitulos,
+try:
+    if perfil_anglo:
+        modelo = montar_modelo_anglo(projeto, registros_ids=ids_registros, metadata_extra=metadata)
+    else:
+        modelo = montar_modelo_relatorio(
+            projeto,
+            secoes_incluidas=selecoes,
+            registros_ids=ids_registros,
+            metadata_extra=metadata,
+            somente_capitulos=somente_capitulos,
+        )
+except Exception as _erro:  # noqa: BLE001 - o resto da página precisa continuar explicável
+    from core import diagnostico as _dg
+
+    if _dg.levantar_erros():
+        raise
+    registrar_falha("Memorial · montagem", _erro)
+    st.error(
+        "Não foi possível montar o memorial com os cálculos selecionados (ref. "
+        f"{_dg.referencia_da_falha(_erro)}). Desmarque na composição o último cálculo "
+        "registrado e tente de novo; se repetir, informe a referência.",
+        icon=":material/error:",
     )
+    if st.button("Salvar rascunho", icon=":material/save:", key=f"salvar_rascunho_{projeto['id']}"):
+        projeto["configuracao_relatorio"] = configuracao_rascunho
+        _salvar_memorial(projeto, motivo="Rascunho da composição do memorial salvo")
+        st.toast("Rascunho do memorial salvo, sem gerar ou aprovar documentos.")
+    st.stop()
 
 st.subheader("Prévia da composição")
 m1, m2, m3, m4 = st.columns(4)
