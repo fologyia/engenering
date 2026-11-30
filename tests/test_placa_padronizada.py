@@ -108,7 +108,9 @@ def _abrir(**estado) -> AppTest:
 def test_pagina_testa_todos_os_pes_com_a_mesma_placa(banco_com_projeto):
     projeto = obter_projeto_ativo()
     salvar_projeto({**projeto, **_projeto(_portico())}, motivo="Robot")
-    t = _abrir(pb_perfil=PERFIL, pb_todos_pes=True)
+    t = _abrir(pb_perfil="W 310 x 38,7", pb_todos_pes=True)  # o perfil vem dos pilares
+    assert t.subheader[0].value == "Placa padronizada"  # a opção abre a página
+    assert t.session_state["pb_perfil"] == PERFIL and t.selectbox(key="pb_perfil").disabled
     assert any(s.value == "Pé a pé" for s in t.subheader)
     tabela = next(d.value for d in t.dataframe if "Combinação que manda" in d.value.columns)
     assert list(tabela["Pé"]) == ["Nó 1", "Nó 4"]
@@ -129,13 +131,18 @@ def test_pagina_testa_todos_os_pes_com_a_mesma_placa(banco_com_projeto):
     assert any("Nó 1 · pilar barra 1" in c.value for c in t.caption)
 
 
-def test_pes_de_outro_perfil_ficam_para_um_botao(banco_com_projeto):
+def test_pes_de_outro_perfil_sao_escolhidos_no_topo(banco_com_projeto):
     projeto = obter_projeto_ativo()
     salvar_projeto({**projeto, **_projeto(_portico("W 250 x 32,7"))}, motivo="Robot")
-    t = _abrir(pb_perfil=PERFIL, pb_todos_pes=True)
+    t = _abrir(pb_todos_pes=True)
+    escolha = t.radio(key="pb_perfil_pes")
+    assert escolha.options == ["W 200 x 19,3 (Nó 1)", "W 250 x 32,7 (Nó 4)"]
     tabela = next(d.value for d in t.dataframe if "Combinação que manda" in d.value.columns)
     assert list(tabela["Pé"]) == ["Nó 1"]
-    assert t.button(key="pb_usar_perfil_0").label == "Testar os pés de W 250 x 32,7"
+    escolha.set_value("W 250 x 32,7").run()
+    assert not t.exception and t.session_state["pb_perfil"] == "W 250 x 32,7"
+    tabela = next(d.value for d in t.dataframe if "Combinação que manda" in d.value.columns)
+    assert list(tabela["Pé"]) == ["Nó 4"]
 
 
 def test_distancia_a_automatica_ou_informada():

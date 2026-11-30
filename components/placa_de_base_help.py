@@ -306,6 +306,15 @@ AJUDA: dict[str, str] = {
         "do pé na frente (Nó 1 · ELU 1), e vale a pior. Assim a busca da base mais leve acha a "
         "placa padronizada que passa em todos. Desligado: você testa um pé de cada vez."
     ),
+    "sec_padronizada": (
+        "Comece por aqui. Ligada, a página pega do modelo os pés da estrutura, o perfil dos "
+        "pilares e as combinações de cada pé, e você só escolhe a placa. Desligada, você testa "
+        "um pé de cada vez."
+    ),
+    "perfil_pes": (
+        "A estrutura tem pilares de mais de um perfil. A placa padronizada vale para um perfil: "
+        "escolha qual; entre parênteses, os pés que têm esse pilar."
+    ),
     "estado_pes": (
         "Quais combinações do modelo entram: as normais (ELU normal) ou as especiais e "
         "excepcionais."

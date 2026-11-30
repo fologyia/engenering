@@ -211,11 +211,95 @@ def _bases_do_modelo(estado: str = comb.ELU_NORMAL) -> list[pbp.BaseDoModelo]:
     return bases
 
 
-def _usar_perfil(perfil: str) -> None:
-    st.session_state["pb_perfil"] = perfil
+with st.container(border=True), secao_protegida("Placa padronizada"):
+    st.subheader("Placa padronizada", help=AJUDA["sec_padronizada"])
+    todos_os_pes = st.toggle(
+        "Usar a mesma placa em todos os pés da estrutura (placa padronizada)",
+        key="pb_todos_pes",
+        persist_state="session",
+        help=AJUDA["todos_pes"],
+    )
+    bases_testadas: list[pbp.BaseDoModelo] = []
+    if todos_os_pes:
+        estado_pes = st.selectbox(
+            "Combinações do modelo",
+            comb.COMBINACOES_ULTIMAS,
+            key="pb_estado_pes",
+            persist_state="session",
+            help=AJUDA["estado_pes"],
+        )
+        bases = _bases_do_modelo(estado_pes)
+        if not bases:
+            st.warning(
+                "O projeto ativo não tem modelo com os pilares (Robot ou SolidWorks): sem os pés, "
+                "desligue a opção e informe o perfil e as combinações abaixo.",
+                icon=":material/warning:",
+            )
+            st.stop()
+        catalogo = set(bp.perfis_do_pilar())
+        com_casos = [b for b in bases if b.casos and b.perfil in catalogo]
+        fora = [
+            f"{b.nome} ({b.motivo or 'perfil ' + (b.perfil or 'não informado') + ' fora do catálogo'})"
+            for b in bases
+            if b not in com_casos
+        ]
+        if fora:
+            st.info("Ficaram de fora: " + "; ".join(fora) + ".", icon=":material/info:")
+        if not com_casos:
+            st.warning("Nenhum pé tem as combinações na base do pilar.", icon=":material/warning:")
+            st.stop()
+        perfis_dos_pes = sorted({b.perfil for b in com_casos})
+        if len(perfis_dos_pes) > 1:
+            if st.session_state.get("pb_perfil_pes") not in perfis_dos_pes:
+                st.session_state["pb_perfil_pes"] = perfis_dos_pes[0]
+            perfil_dos_pes = st.radio(
+                "Perfil dos pilares (a placa padronizada é de um perfil)",
+                perfis_dos_pes,
+                format_func=lambda p: (
+                    f"{p} ({', '.join(b.pe for b in com_casos if b.perfil == p)})"
+                ),
+                horizontal=True,
+                key="pb_perfil_pes",
+                help=AJUDA["perfil_pes"],
+            )
+        else:
+            perfil_dos_pes = perfis_dos_pes[0]
+        st.session_state["pb_perfil"] = perfil_dos_pes  # a seção 1 mostra o perfil dos pilares
+        bases_testadas = [b for b in com_casos if b.perfil == perfil_dos_pes]
+        st.dataframe(
+            pd.DataFrame(
+                [
+                    {
+                        "Pé": b.pe,
+                        "Pilar": b.pilar or "—",
+                        "Perfil": b.perfil,
+                        "Combinações": len(b.casos),
+                        "N máx (kN)": max(c["n_sd_kN"] for c in b.casos),
+                        "N mín (kN)": min(c["n_sd_kN"] for c in b.casos),
+                    }
+                    for b in bases_testadas
+                ]
+            ),
+            hide_index=True,
+            width="stretch",
+            column_config={
+                "N máx (kN)": st.column_config.NumberColumn(format="%.1f"),
+                "N mín (kN)": st.column_config.NumberColumn(format="%.1f"),
+            },
+        )
+        st.caption(
+            f":material/check: {len(bases_testadas)} pé(s) com pilar {perfil_dos_pes}: o perfil "
+            "e as combinações já vêm preenchidos. Escolha abaixo os chumbadores, a placa e o "
+            "concreto; a busca da base mais leve acha a placa que passa em todos os pés."
+        )
+    else:
+        st.caption(
+            "Desligada: um pé de cada vez — o perfil e as combinações são informados abaixo ou "
+            "trazidos de um pé do modelo."
+        )
 
-
-robot_ui.placa("pb_robot", _trazer_do_modelo)
+if not todos_os_pes:
+    robot_ui.placa("pb_robot", _trazer_do_modelo)
 
 with st.container(border=True), secao_protegida("1. Pilar e chumbadores"):
     st.subheader("1. Pilar e chumbadores", help=AJUDA["sec_pilar"])
@@ -225,8 +309,11 @@ with st.container(border=True), secao_protegida("1. Pilar e chumbadores"):
         bp.perfis_do_pilar(),
         key="pb_perfil",
         persist_state="session",
+        disabled=todos_os_pes,
         help=AJUDA["perfil"],
     )
+    if todos_os_pes:
+        colunas[0].caption(":material/link: O perfil dos pilares do modelo (Placa padronizada).")
     tipos = bp.tipos_do_perfil(perfil)
     if st.session_state.get("pb_tipo") not in tipos:
         st.session_state["pb_tipo"] = tipos[0]
@@ -735,91 +822,12 @@ with st.container(border=True), secao_protegida("4. Concreto e bloco"):
 
 with st.container(border=True), secao_protegida("5. Esforços de cálculo"):
     st.subheader("5. Esforços de cálculo (ELU)", help=AJUDA["sec_esforcos"])
-    todos_os_pes = st.toggle(
-        "Testar todos os pés da estrutura com esta mesma placa (placa padronizada)",
-        key="pb_todos_pes",
-        persist_state="session",
-        help=AJUDA["todos_pes"],
-    )
-    bases_testadas: list[pbp.BaseDoModelo] = []
     if todos_os_pes:
         varias = True
-        estado_pes = st.selectbox(
-            "Combinações do modelo",
-            comb.COMBINACOES_ULTIMAS,
-            key="pb_estado_pes",
-            persist_state="session",
-            help=AJUDA["estado_pes"],
-        )
-        bases = _bases_do_modelo(estado_pes)
-        com_casos = [b for b in bases if b.casos]
-        if not bases:
-            st.warning(
-                "O projeto ativo não tem modelo com os pilares (Robot ou SolidWorks): sem os pés, "
-                "desmarque a opção e informe as combinações na tabela.",
-                icon=":material/warning:",
-            )
-            st.stop()
-        sem_casos = [b for b in bases if not b.casos]
-        if sem_casos:
-            st.info(
-                "Ficaram de fora: " + "; ".join(f"{b.nome} ({b.motivo})" for b in sem_casos) + ".",
-                icon=":material/info:",
-            )
-        if not com_casos:
-            st.warning("Nenhum pé tem as combinações na base do pilar.", icon=":material/warning:")
-            st.stop()
-        bases_testadas = [b for b in com_casos if b.perfil == perfil]
-        outros = sorted({b.perfil for b in com_casos} - {perfil})
-        if outros:
-            st.caption(
-                "A placa padronizada vale para os pilares de um mesmo perfil. Há pés com outro "
-                "perfil: "
-                + "; ".join(
-                    f"{p} ({', '.join(b.pe for b in com_casos if b.perfil == p)})" for p in outros
-                )
-                + "."
-            )
-            botoes_perfil = st.columns(min(len(outros), 4))
-            for k, outro in enumerate(outros):
-                botoes_perfil[k % len(botoes_perfil)].button(
-                    f"Testar os pés de {outro}",
-                    key=f"pb_usar_perfil_{k}",
-                    disabled=outro not in bp.perfis_do_pilar(),
-                    on_click=_usar_perfil,
-                    args=(outro,),
-                )
-        if not bases_testadas:
-            st.warning(
-                f"Nenhum pé tem pilar {perfil} (o perfil escolhido na seção 1): use um dos botões "
-                "acima.",
-                icon=":material/warning:",
-            )
-            st.stop()
-        st.markdown(
-            f"**{len(bases_testadas)} pé(s) com pilar {perfil}** — cada combinação leva o nome "
-            "do pé na frente, o mesmo de Reações nas bases:"
-        )
-        st.dataframe(
-            pd.DataFrame(
-                [
-                    {
-                        "Pé": b.pe,
-                        "Pilar": b.pilar or "—",
-                        "Perfil": b.perfil,
-                        "Combinações": len(b.casos),
-                        "N máx (kN)": max(c["n_sd_kN"] for c in b.casos),
-                        "N mín (kN)": min(c["n_sd_kN"] for c in b.casos),
-                    }
-                    for b in bases_testadas
-                ]
-            ),
-            hide_index=True,
-            width="stretch",
-            column_config={
-                "N máx (kN)": st.column_config.NumberColumn(format="%.1f"),
-                "N mín (kN)": st.column_config.NumberColumn(format="%.1f"),
-            },
+        st.caption(
+            f":material/link: As combinações dos {len(bases_testadas)} pés com pilar {perfil} "
+            "vêm do modelo (Placa padronizada, no topo da página), cada uma com o nome do pé na "
+            "frente."
         )
     else:
         varias = (
