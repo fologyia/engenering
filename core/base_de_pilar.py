@@ -80,8 +80,15 @@ os das arruelas soldadas, com os limites de 6.2.6.
 
 **Cortante no concreto** (ACI 318-19), quando a ancoragem no concreto é verificada: com as arruelas
 soldadas, a ruptura da borda do bloco pela fila da frente (17.7.2), o arrancamento por alavanca do
-grupo (17.7.3) e a interação tração × cortante (17.8); com a placa de cisalhamento, a ruptura do
-concreto à frente dela (17.11.3).
+grupo (17.7.3) e a interação tração × cortante (17.8). A **placa de cisalhamento** vai pela 17.11
+sempre: o esmagamento (φ = 0,65 na área de contato da 17.11.2.1.1, com a NBR 6.7.2.4 ao lado para
+comparar), o concreto à frente dela (17.11.3), as condições do método e o binário da reação com a
+cortante, que soma nos momentos do equilíbrio da placa e dos chumbadores (17.11.1.1.9).
+
+**Conferência e dispensas.** O resultado traz a cortante de cada chumbador, o binário da placa de
+cisalhamento e as razões da interação 17.8 (para a tabela e o gráfico da tela e do memorial). Uma
+regra de detalhamento ou uma condição de método que reprova pode ser dispensada pelo responsável
+técnico, com justificativa (:func:`aplicar_dispensas`): resistência e equilíbrio, nunca.
 Unidades: mm, N, MPa (kN e kN·m na entrada e na saída).
 """
 
@@ -98,7 +105,13 @@ from typing import Any
 from core import base_de_pilar_soldas as bs
 from core import section_catalog as sc
 from core import soldas as sd
-from core.bolted_connection import FURO_PADRAO, PARAFUSOS, coeficientes_contato, dimensoes_do_furo
+from core.bolted_connection import (
+    FURO_PADRAO,
+    PARAFUSOS,
+    alavanca_2025,
+    coeficientes_contato,
+    dimensoes_do_furo,
+)
 from core.ligacoes import ACOS, ACOS_FRIO
 from core.technical_records import criar_registro_tecnico
 from core.verificacao import (
@@ -253,6 +266,31 @@ PHI_CORTANTE_CONCRETO = 0.70  # ACI 318-19 17.5.3, condição B (sem armadura su
 ACO_DO_PILAR_PADRAO = "ASTM A572 Gr 50"
 #: Interação tração × cortante (ACI 318-19 17.8): dispensada quando uma das razões ≤ 0,2.
 LIMITE_SEM_INTERACAO = 0.2
+#: Placa de cisalhamento (shear lug) pela ACI 318-19 17.11: φ = 0,65 no esmagamento do concreto
+#: (17.11.1.1.4) e na ruptura do concreto à frente dela (17.11.1.1.6), menor que o 0,70 dos
+#: chumbadores; tensão de contato 1,7·f′c (17.11.2.1).
+PHI_PLACA_DE_CISALHAMENTO = 0.65
+CONTATO_DA_PLACA_DE_CISALHAMENTO = 1.7
+#: 17.11.1.1.8: com chumbadores tracionados, h_ef/h_sl ≥ 2,5 e h_ef/c_sl ≥ 2,5.
+RAZAO_MINIMA_DA_PLACA_DE_CISALHAMENTO = 2.5
+#: 17.11.1.1.2: o método da 17.11 pede pelo menos 4 chumbadores.
+CHUMBADORES_MINIMOS_DA_PLACA_DE_CISALHAMENTO = 4
+#: 17.11.1.2: furo de 1" (25 mm) em cada lado comprido da placa de cisalhamento (inspeção do graute).
+FURO_DE_INSPECAO_MM = 25.0
+#: ACI 318-19 17.3.1: f′c das contas do Capítulo 17 ≤ 10 000 psi (69 MPa) nos concretados e
+#: ≤ 8000 psi (55 MPa) nos pós-instalados; 17.3.2: as contas de ruptura do concreto valem até
+#: d_a = 4 in (101,6 mm).
+FC_MAXIMO_ACI_CONCRETADO = 69.0
+FC_MAXIMO_ACI_POS_INSTALADO = 55.0
+D_A_MAXIMO_ACI = 101.6
+#: ACI 318-19 17.6.2.5.1, 17.6.3.3 e 17.7.2.5.1: concreto sem fissuras em serviço (a análise do
+#: elemento de concreto tem de mostrar isso) ou com barra de borda ≥ nº 4 (Ø 12,5 mm aqui).
+PSI_C_N_NAO_FISSURADO = 1.25  # chumbadores concretados (os pós-instalados ficam em 1,0 aqui)
+PSI_C_P_NAO_FISSURADO = 1.4
+PSI_C_V_NAO_FISSURADO = 1.4
+PSI_C_V_ARMADURA_DE_BORDA = 1.2
+#: A linha dispensada pelo responsável técnico: o texto dela começa assim.
+PREFIXO_DISPENSA = "Dispensada pelo responsável técnico"
 
 
 class BaseInvalida(ValueError):
@@ -264,20 +302,48 @@ class AcoChumbador:
     f_y: float  # MPa
     f_u: float
     equivalente_a36: bool  # 6.7.1.5 c): f_y igual a 250 MPa e f_u igual a 400 MPa
+    # ACI 318-19, 2.3: dúctil com alongamento ≥ 14 % e redução de área ≥ 30 % no ensaio de tração
+    # (a A307 é dúctil por definição). True/False pelos mínimos da especificação; None quando a
+    # especificação não garante os dois (vale o frágil, salvo certificado da barra).
+    ductil: bool | None = None
+    fonte_da_ductilidade: str = ""
 
 
 #: Aços de chumbador (os mesmos nomes e f_u da página Esforços do modelo, mais o A36 e o B7).
 ACOS_CHUMBADOR: dict[str, AcoChumbador] = {
-    "ASTM A36": AcoChumbador(250.0, 400.0, True),
-    "ASTM F1554 Gr 36": AcoChumbador(248.0, 400.0, True),
-    "ASTM F1554 Gr 55": AcoChumbador(380.0, 517.0, False),
-    "ASTM F1554 Gr 105": AcoChumbador(724.0, 862.0, False),
-    "ASTM A193 B7": AcoChumbador(724.0, 862.0, False),
-    "SAE 1020": AcoChumbador(210.0, 380.0, False),
+    "ASTM A36": AcoChumbador(
+        250.0, 400.0, True, True,
+        "o mesmo aço da ASTM F1554 Gr 36 (alongamento 23 %, redução de área 40 %); a A36 sozinha "
+        "não fixa a redução de área — conferir no certificado da barra",
+    ),
+    "ASTM F1554 Gr 36": AcoChumbador(
+        248.0, 400.0, True, True, "ASTM F1554: alongamento 23 %, redução de área 40 %"
+    ),
+    "ASTM F1554 Gr 55": AcoChumbador(
+        380.0, 517.0, False, True, "ASTM F1554: alongamento 21 %, redução de área 30 %"
+    ),
+    "ASTM F1554 Gr 105": AcoChumbador(
+        724.0, 862.0, False, True, "ASTM F1554: alongamento 15 %, redução de área 45 %"
+    ),
+    "ASTM A193 B7": AcoChumbador(
+        724.0, 862.0, False, True, "ASTM A193: alongamento 16 %, redução de área 50 %"
+    ),
+    "SAE 1020": AcoChumbador(
+        210.0, 380.0, False, None, "a SAE 1020 é uma composição química: sem propriedades garantidas"
+    ),
     # classes da ISO 898-1 que a NBR 8800 (6.3) admite, com os valores nominais
-    "ISO 898-1 classe 4.6": AcoChumbador(240.0, 400.0, False),
-    "ISO 898-1 classe 8.8": AcoChumbador(640.0, 800.0, False),
-}
+    "ISO 898-1 classe 4.6": AcoChumbador(
+        240.0, 400.0, False, None, "ISO 898-1: alongamento 22 %, sem redução de área especificada"
+    ),
+    "ISO 898-1 classe 8.8": AcoChumbador(
+        640.0, 800.0, False, False, "ISO 898-1: alongamento 12 % (< 14 %): frágil pela ACI"
+    ),
+}  # fmt: skip
+
+
+def ductilidade_do_catalogo(aco: str) -> bool:
+    """O padrão da ductilidade pelo aço (ACI 318-19, 2.3): sem garantia na especificação, frágil."""
+    return bool(ACOS_CHUMBADOR[aco].ductil)
 
 
 @dataclass(frozen=True)
@@ -442,6 +508,13 @@ class EntradaBase:
     graute_rd_MPa: float = 0.0
     folga_servico_mm: float | None = None
     chapa_ponta_esp_mm: float = 0.0
+    # ACI 318-19: concreto sem fissuras em serviço, pela análise do elemento (ψ_c,N = 1,25 e
+    # ψ_c,P = 1,4 nos concretados; ψ_c,V = 1,4), e barra de borda ≥ Ø 12,5 mm entre o chumbador e
+    # a borda (ψ_c,V = 1,2 no concreto fissurado)
+    concreto_nao_fissurado: bool = False
+    armadura_de_borda: bool = False
+    # disposições que o responsável técnico dispensa, com a justificativa: (nome da linha, texto)
+    dispensas: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -503,10 +576,20 @@ class Geometria:
 
 INCONCLUSIVO = "Inconclusivo"
 APROVADO_COM_RESSALVAS = "Aprovado com ressalvas"
+APROVADO_COM_DISPENSA = "Aprovado com dispensa do responsável técnico"
+
+
+def dispensada(v: Verificacao) -> bool:
+    """A linha que o responsável técnico dispensou (ALERTA com a justificativa dele; na
+    envoltória, a fórmula pode começar pelo nome da combinação entre colchetes)."""
+    texto = re.sub(r"^\[[^\]]*\]\s*", "", getattr(v, "formula", "") or "")
+    return getattr(v, "status", "") == "ALERTA" and texto.startswith(PREFIXO_DISPENSA)
 
 
 def falta_dado(v: Verificacao) -> bool:
     """O alerta pede um dado que falta (então o resultado é inconclusivo, não uma ressalva)."""
+    if dispensada(v):  # a justificativa é do responsável: não é um pedido de dado
+        return False
     texto = (v.formula or "").lower()
     return any(
         chave in texto for chave in ("inconclusiv", "informar", "informe ", "ligue a verificação")
@@ -544,6 +627,13 @@ class ResultadoBase:
     residuos: tuple[float, float, float] = (0, 0, 0)  # kN e kN·m
     centro_pressao: tuple[float, float] | None = None
     perna_do_pilar: float = 0.0  # mm, a perna adotada na solda do pilar (a maior das combinações)
+    # N, a cortante de cada chumbador (posições da geometria; 0 nos que não engatam)
+    cortantes_nos_chumbadores: tuple[float, ...] = field(default=())
+    # kN·m: o binário da reação na placa de cisalhamento (ACI 318-19 17.11.1.1.9), somado a M e M_y
+    # no equilíbrio da placa e dos chumbadores (a entrada guarda os momentos informados)
+    momento_do_binario: tuple[float, float] = (0.0, 0.0)
+    # (N/φN_n, V/φV_n) da interação da ACI 318-19 17.8, quando ela é feita (para o gráfico)
+    interacao: tuple[float, float] | None = None
 
     @property
     def linha(self) -> LinhaTabela18:
@@ -558,10 +648,15 @@ class ResultadoBase:
     def situacao(self) -> str:
         """Inconclusivo só quando falta dado; alertas que são ressalvas (o mecanismo de cortante
         escolhido, a torção, a orientação da placa de cisalhamento…) com todas as verificações
-        com critério passando saem como "Aprovado com ressalvas"."""
+        com critério passando saem como "Aprovado com ressalvas"; com uma disposição dispensada
+        pelo responsável técnico (e o resto passando), "Aprovado com dispensa"."""
         if self.status == "ALERTA":
             alertas = [v for v in self.verificacoes if v.status == "ALERTA"]
-            return INCONCLUSIVO if any(map(falta_dado, alertas)) else APROVADO_COM_RESSALVAS
+            if any(map(falta_dado, alertas)):
+                return INCONCLUSIVO
+            if all(map(dispensada, alertas)):
+                return APROVADO_COM_DISPENSA
+            return APROVADO_COM_RESSALVAS
         if self.status == "OK" and self.entrada.modo_bloco == "pre_dimensionamento":
             return "Pré-dimensionado"
         return self.status
@@ -2356,7 +2451,7 @@ def cone_de_concreto(
     excentricidade_x = abs(sum(x * f for x, _, f in tracionados) / total - sum(xs) / len(xs))
     excentricidade_y = abs(sum(y * f for _, y, f in tracionados) / total - sum(ys) / len(ys))
     psi_ec = 1 / (1 + excentricidade_x / (1.5 * h)) / (1 + excentricidade_y / (1.5 * h))
-    raiz = math.sqrt(e.fck_MPa)
+    raiz = math.sqrt(fc_da_aci(e))
     if e.ancoragem == ANCORAGEM_PORCA and 280 <= h <= 635:
         n_b = 3.9 * raiz * h ** (5 / 3)
         formula = "N_b = 3,9·√f_c·h_ef^(5/3)"
@@ -2365,17 +2460,18 @@ def cone_de_concreto(
         n_b = k_c * raiz * h**1.5
         formula = f"N_b = {k_c}·√f_c·h_ef^1,5"
     phi = phi_tracao_concreto(e)
-    resistente = phi * a_nc / a_nco * psi_ec * psi_ed * n_b
+    psi_c, texto_psi_c = psi_c_n(e)
+    resistente = phi * a_nc / a_nco * psi_ec * psi_ed * psi_c * n_b
     bloco = (
         f"bloco {_n(bx, 0)} × {_n(by, 0)} mm"
         if informado
         else f"bloco não informado: {_n(bx, 0)} × {_n(by, 0)} mm (o mínimo da nota e da Tabela 18)"
     )
     texto = (
-        f"φ·N_cbg = φ·(A_Nc/A_Nco)·ψ_ec,N·ψ_ed,N·N_b = {_n(phi)} × "
+        f"φ·N_cbg = φ·(A_Nc/A_Nco)·ψ_ec,N·ψ_ed,N·ψ_c,N·N_b = {_n(phi)} × "
         f"({_n(a_nc / 1e3, 1)}/{_n(a_nco / 1e3, 1)}) × {_n(psi_ec, 3)} × {_n(psi_ed, 3)} × "
-        f"{_n(n_b / 1e3, 1)} kN; {formula}, h_ef = {_n(h, 0)} mm{reducao}; {bloco}, placa "
-        f"com centro em ({_n(e.desloc_x_mm)}, {_n(e.desloc_y_mm)}) mm no bloco; ψ_c,N = 1,0 (fissurado)"
+        f"{_n(psi_c, 2)} × {_n(n_b / 1e3, 1)} kN; {formula}, h_ef = {_n(h, 0)} mm{reducao}; {bloco}, "
+        f"placa com centro em ({_n(e.desloc_x_mm)}, {_n(e.desloc_y_mm)}) mm no bloco; {texto_psi_c}"
     )
     return total, resistente, texto
 
@@ -2454,7 +2550,7 @@ def arrancamento_lateral(
                 continue
             ao_longo = [y if eixo == 0 else x for x, y, _ in membros]
             c2 = (by if eixo == 0 else bx) / 2 - max(abs(v) for v in ao_longo)
-            n_sb = 13 * c1 * math.sqrt(a_brg) * math.sqrt(e.fck_MPa)
+            n_sb = 13 * c1 * math.sqrt(a_brg) * math.sqrt(fc_da_aci(e))
             fator_c2 = (1 + min(max(c2 / c1, 1.0), 3.0)) / 4 if c2 < 3 * c1 else 1.0
             espacamento = max(ao_longo) - min(ao_longo)
             if len(membros) > 1 and espacamento < 6 * c1:
@@ -2691,7 +2787,8 @@ def verificar_ancoragem(
     # 1. arrancamento de um chumbador (ou a resistência do fabricante)
     if e.ancoragem == ANCORAGEM_PORCA:
         a_brg = area_de_apoio_da_ponta(e, tab)
-        n_p = PHI_CONCRETADO * 8 * a_brg * e.fck_MPa
+        psi_p, texto_psi_p = psi_c_p(e)
+        n_p = PHI_CONCRETADO * psi_p * 8 * a_brg * fc_da_aci(e)
         ponta = (
             f"chapa {_n(e.chapa_na_ponta_mm, 0)} × {_n(e.chapa_na_ponta_mm, 0)} mm"
             if e.chapa_na_ponta_mm > 1.5 * tab.d_b + 3.2
@@ -2704,8 +2801,9 @@ def verificar_ancoragem(
                 n_p / 1e3,
                 "kN",
                 f"{ref} 17.6.3.2.2 (a)",
-                f"φ·N_p = 0,70 × 8·A_brg·f_c = 0,70 × 8 × {_n(a_brg, 0)} × {_n(e.fck_MPa, 0)}; "
-                f"A_brg da {ponta}, menos a área da haste; ψ_c,P = 1,0 (fissurado)",
+                f"φ·ψ_c,P·N_p = 0,70 × {_n(psi_p, 1)} × 8·A_brg·f_c = 0,70 × {_n(psi_p, 1)} × 8 × "
+                f"{_n(a_brg, 0)} × {_n(fc_da_aci(e), 0)}; A_brg da {ponta}, menos a área da haste; "
+                f"{texto_psi_p}",
             )
         )
     elif e.ancoragem == ANCORAGEM_GANCHO:
@@ -2720,7 +2818,8 @@ def verificar_ancoragem(
             )
         )
         e_h_util = min(e_h, 4.5 * tab.d_b)
-        n_p = PHI_CONCRETADO * 0.9 * e.fck_MPa * e_h_util * tab.d_b
+        psi_p, texto_psi_p = psi_c_p(e)
+        n_p = PHI_CONCRETADO * psi_p * 0.9 * fc_da_aci(e) * e_h_util * tab.d_b
         linhas.append(
             Verificacao(
                 "Guarda-chuva: arrancamento do gancho",
@@ -2728,8 +2827,8 @@ def verificar_ancoragem(
                 n_p / 1e3,
                 "kN",
                 f"{ref} 17.6.3.2.2 (b)",
-                f"φ·N_p = 0,70 × 0,9·f_c·e_h·d_b = 0,70 × 0,9 × {_n(e.fck_MPa, 0)} × "
-                f"{_n(e_h_util, 0)} × {_n(tab.d_b, 0)} (ψ_c,P = 1,0, fissurado)",
+                f"φ·ψ_c,P·N_p = 0,70 × {_n(psi_p, 1)} × 0,9·f_c·e_h·d_b = 0,70 × {_n(psi_p, 1)} × "
+                f"0,9 × {_n(fc_da_aci(e), 0)} × {_n(e_h_util, 0)} × {_n(tab.d_b, 0)} ({texto_psi_p})",
             )
         )
         if f_max > n_p:
@@ -2914,24 +3013,105 @@ def distribuir_cortante_elastico(
     return tuple((vx / n - k * (y - yc), vy / n + k * (x - xc)) for x, y in posicoes)
 
 
+@dataclass(frozen=True)
+class EngateComTorcao:
+    """Chumbadores direto no furo folgado com torção: o conjunto que engata e as cortantes (N)."""
+
+    cortantes: tuple[float, ...]  # um por chumbador (0 nos que não engatam)
+    engatados: tuple[int, ...]  # índices (a partir de 0) do conjunto mais desfavorável
+    conjuntos: int  # quantos conjuntos foram examinados
+    residuos: tuple[float, float, float] | None  # ΣVx − Vx, ΣVy − Vy (N), ΣM − M_z (N·mm)
+
+    @property
+    def maxima(self) -> float:
+        return max(self.cortantes) if self.cortantes else 0.0
+
+
+def cortante_no_engate(
+    posicoes: tuple[tuple[float, float], ...],
+    v: float,
+    vx: float | None,
+    vy: float | None,
+    mz: float,
+    n_eng: int,
+) -> EngateComTorcao | None:
+    """Cortante e torção nos chumbadores direto no furo folgado (N e N·mm; posições em mm).
+
+    O engate é desigual (AISC Design Guide 1: metade dos chumbadores, que dividem V igualmente);
+    com a torção, a placa gira até encostar ao menos dois. Qual conjunto encosta não se sabe: os
+    conjuntos de máx(n_eng; 2) chumbadores com o centro no centro da placa (o engate simétrico da
+    hipótese do Design Guide 1: V passa pelo centro deles) são examinados e vale o mais
+    desfavorável — sem nenhum assim, todos. Em cada um, a distribuição elástica de V e M_z com
+    rigidez igual em torno do centro do conjunto (ACI 318-19 17.2.1); sem a direção da cortante, a
+    soma dos módulos: V/n + (|M_z| + V·|c|)·r_i/Σr², c o centro do conjunto. Com M_z → 0 volta a
+    V/n. None quando nenhum conjunto equilibra a torção (chumbadores no mesmo ponto).
+    """
+    n = len(posicoes)
+    k = min(max(n_eng, 2), n)
+    escala = max((math.hypot(x, y) for x, y in posicoes), default=1.0) or 1.0
+    todos = list(combinations(range(n), k))
+    simetricos = [
+        indices
+        for indices in todos
+        if math.hypot(
+            sum(posicoes[i][0] for i in indices) / k, sum(posicoes[i][1] for i in indices) / k
+        )
+        <= 1e-6 * escala
+    ]
+    pior: EngateComTorcao | None = None
+    conjuntos = 0
+    for indices in simetricos or todos:
+        sub = tuple(posicoes[i] for i in indices)
+        xc = sum(x for x, _ in sub) / k
+        yc = sum(y for _, y in sub) / k
+        polar = sum((x - xc) ** 2 + (y - yc) ** 2 for x, y in sub)
+        if polar <= 1e-9:
+            continue
+        conjuntos += 1
+        residuos: tuple[float, float, float] | None = None
+        if vx is None and vy is None:
+            giro = abs(mz) + v * math.hypot(xc, yc)
+            forcas = [v / k + giro * math.hypot(x - xc, y - yc) / polar for x, y in sub]
+        else:
+            reacoes = distribuir_cortante_elastico(sub, vx or 0.0, vy or 0.0, mz)
+            forcas = [math.hypot(a, b) for a, b in reacoes]
+            residuos = (
+                sum(a for a, _ in reacoes) - (vx or 0.0),
+                sum(b for _, b in reacoes) - (vy or 0.0),
+                sum(x * b - y * a for (x, y), (a, b) in zip(sub, reacoes, strict=True)) - mz,
+            )
+        cortantes = [0.0] * n
+        for i, f in zip(indices, forcas, strict=True):
+            cortantes[i] = f
+        atual = EngateComTorcao(tuple(cortantes), indices, 0, residuos)
+        if pior is None or atual.maxima > pior.maxima:
+            pior = atual
+    if pior is None:
+        return None
+    return replace(pior, conjuntos=conjuntos)
+
+
 def ruptura_da_borda_por_cortante(
     e: EntradaBase, g: Geometria, tab: LinhaTabela18, v_sd: float
-) -> tuple[float, float, str] | None:
-    """(V_Sd, φ·V_cbg, conta) da ruptura do concreto da borda pela fila da frente (ACI 17.7.2).
+) -> tuple[float, float, str, dict[str, Any]] | None:
+    """(V_Sd, φ·V_cbg, conta, medidas do desenho) da ruptura da borda pela fila da frente (ACI 17.7.2).
 
     V_Sd é a resultante, sem direção conhecida: vale a pior das duas direções (ℓx e ℓy). A
     cortante inteira vai para a fila de chumbadores mais perto da borda para onde ela empurra (a
     hipótese a favor da segurança do AISC Design Guide 1), c_a1 dessa fila à face do bloco.
-    ψ_c,V = 1,0 (fissurado, sem armadura de borda), ψ_ec,V = 1,0, φ = 0,70 (condição B).
+    ψ_c,V pela fissuração e pela armadura de borda (17.7.2.5.1); ψ_ec,V pela excentricidade da
+    cortante em relação à fila, com a torção M_z como excentricidade |M_z|/V⊥ somada (17.7.2.3);
+    φ = 0,70 sem armadura suplementar e 0,75 com ela.
     """
     if v_sd <= 0:
         return None
     bx, by, informado = bloco_para_o_cone(e, g, tab)
     h_a, altura = altura_do_bloco(e, g, tab)
     d_a = tab.d_b
-    raiz = math.sqrt(e.fck_MPa)
+    raiz = math.sqrt(fc_da_aci(e))
+    psi_c, texto_psi_c = psi_c_v(e)
     l_e = min(embutimento(e, tab), 8 * d_a)
-    pior: tuple[float, float, str] | None = None
+    pior: tuple[float, float, str, dict[str, Any]] | None = None
     componentes = (e.vx_kN, e.vy_kN)
     orientada = any(v is not None for v in componentes)
     n_eng = (
@@ -2976,11 +3156,14 @@ def ruptura_da_borda_por_cortante(
             phi_v = 0.75 if e.armadura_suplementar else 0.70
             resultante = (e.desloc_x_mm, e.desloc_y_mm)
             # e′_V em relação ao centroide dos chumbadores que levam a cortante (a fila da frente,
-            # hipótese acima): com um só, não há excentricidade (ψ_ec,V = 1,0). O equilíbrio da
-            # torção externa permanece sujeito à verificação independente.
+            # hipótese acima): com um só, não há excentricidade (ψ_ec,V = 1,0). A torção M_z é a
+            # cortante deslocada de |M_z|/V⊥ (17.7.2.3), no sentido mais desfavorável; com um só
+            # chumbador na fila, o equilíbrio dela vai na verificação do engate.
             ec = 0.0 if len(fila) == 1 else abs(sum(fila) / len(fila) - resultante[1 - eixo])
+            if e.mz_kNm and vn > 0 and len(fila) > 1:
+                ec += abs(e.mz_kNm) * 1e6 / vn
             psi_ec = 1 / (1 + ec / (1.5 * c1))
-            base = phi_v * a_vc / a_vco * psi_h * v_b * psi_ec
+            base = phi_v * a_vc / a_vco * psi_h * psi_c * v_b * psi_ec
             resistente = base * psi_ed
             razao_normal = vn / resistente if resistente > 0 else math.inf if vn > 0 else 0.0
             razao_paralela = vt / (2 * base) if base > 0 else math.inf if vt > 0 else 0.0
@@ -2990,11 +3173,12 @@ def ruptura_da_borda_por_cortante(
             direcao = "ℓx" if eixo == 0 else "ℓy"
             texto = (
                 f"face {direcao}{' +' if sinal > 0 else ' −'}, componente {'paralela' if paralelo else 'normal'}, toda na fila da frente ({len(fila)} chumbador(es)): "
-                f"φ·V_cbg = φ × (A_Vc/A_Vco)·ψ_ed,V·ψ_h,V·ψ_ec,V·V_b = {_n(phi_v)} × ({_n(a_vc / 1e3, 1)}/"
-                f"{_n(a_vco / 1e3, 1)}) × {_n(psi_ed, 3)} × {_n(psi_h, 3)} × {_n(psi_ec, 3)} × {_n(v_b / 1e3, 1)} kN; "
+                f"φ·V_cbg = φ × (A_Vc/A_Vco)·ψ_ed,V·ψ_c,V·ψ_h,V·ψ_ec,V·V_b = {_n(phi_v)} × ({_n(a_vc / 1e3, 1)}/"
+                f"{_n(a_vco / 1e3, 1)}) × {_n(psi_ed, 3)} × {_n(psi_c, 2)} × {_n(psi_h, 3)} × {_n(psi_ec, 3)} × {_n(v_b / 1e3, 1)} kN; "
                 f"V_b = mín(0,6·(ℓ_e/d_a)^0,2·√d_a·√f_c·c_a1^1,5; 3,7·√f_c·c_a1^1,5), c_a1 = "
-                f"{_n(c1, 0)} mm{reducao}, c_a2,min = {_n(c2, 0)} mm, ℓ_e = {_n(l_e, 0)} mm, e′_V = {_n(ec, 0)} mm; "
-                f"{_texto_do_bloco(bx, by, h_a, informado, altura)}; ψ_c,V = 1,0 (fissurado)"
+                f"{_n(c1, 0)} mm{reducao}, c_a2,min = {_n(c2, 0)} mm, ℓ_e = {_n(l_e, 0)} mm, e′_V = {_n(ec, 0)} mm"
+                + (" (com |M_z|/V⊥ da torção)" if e.mz_kNm and vn > 0 and len(fila) > 1 else "")
+                + f"; {_texto_do_bloco(bx, by, h_a, informado, altura)}; {texto_psi_c}"
             )
             if vt:
                 texto += (
@@ -3005,7 +3189,16 @@ def ruptura_da_borda_por_cortante(
                     f"({_n(vt / 1000, 3)}/{_n(2 * base / 1000, 3)})²] = {_n(interacao_borda, 3)}."
                 )
             if pior is None or demanda / resistente > pior[0] / pior[1]:
-                pior = (demanda, resistente, texto)
+                # o que o desenho da superfície de ruptura usa (coordenadas do bloco, em mm)
+                detalhe = {
+                    "eixo": eixo, "sinal": sinal, "c1": c1, "frente": sinal * frente,
+                    "fila": [(p[0], p[1]) for p in ativos if abs(sinal * p[eixo] - frente) < 1e-6],
+                    "de": max(min(fila) - 1.5 * c1, -meia_t),
+                    "ate": min(max(fila) + 1.5 * c1, meia_t),
+                    "altura": min(1.5 * c1, h_a), "bx": bx, "by": by, "h_a": h_a,
+                    "a_vc": a_vc, "a_vco": a_vco,
+                }  # fmt: skip
+                pior = (demanda, resistente, texto, detalhe)
     return pior
 
 
@@ -3045,59 +3238,418 @@ def arrancamento_por_alavanca(
     return pior
 
 
+def fc_da_aci(e: EntradaBase) -> float:
+    """O f′c das contas do Capítulo 17 (MPa): o f_ck, limitado pela ACI 318-19 17.3.1."""
+    teto = FC_MAXIMO_ACI_CONCRETADO if e.ancoragem in CONCRETADOS else FC_MAXIMO_ACI_POS_INSTALADO
+    return min(e.fck_MPa, teto)
+
+
+def psi_c_v(e: EntradaBase) -> tuple[float, str]:
+    """ψ_c,V da ruptura da borda por cortante (ACI 318-19 17.7.2.5.1, Tabela 17.7.2.5.1)."""
+    if e.concreto_nao_fissurado:
+        return (
+            PSI_C_V_NAO_FISSURADO,
+            "ψ_c,V = 1,4 (sem fissuras em serviço pela análise, 17.7.2.5.1 a)",
+        )
+    if e.armadura_de_borda:
+        return PSI_C_V_ARMADURA_DE_BORDA, "ψ_c,V = 1,2 (fissurado, barra de borda ≥ Ø 12,5 mm)"
+    return 1.0, "ψ_c,V = 1,0 (fissurado, sem armadura de borda)"
+
+
+def psi_c_n(e: EntradaBase) -> tuple[float, str]:
+    """ψ_c,N do cone (ACI 318-19 17.6.2.5.1): 1,25 sem fissuras nos concretados; senão 1,0.
+
+    Nos pós-instalados o concreto sem fissuras pede também ψ_cp,N (17.6.2.6) e a qualificação do
+    produto (17.6.2.5.2): fica em 1,0 (fissurado), a favor da segurança."""
+    if e.concreto_nao_fissurado and e.ancoragem in CONCRETADOS:
+        return PSI_C_N_NAO_FISSURADO, "ψ_c,N = 1,25 (sem fissuras em serviço pela análise)"
+    return 1.0, "ψ_c,N = 1,0 (fissurado)"
+
+
+def psi_c_p(e: EntradaBase) -> tuple[float, str]:
+    """ψ_c,P do arrancamento da cabeça ou do gancho (ACI 318-19 17.6.3.3)."""
+    if e.concreto_nao_fissurado and e.ancoragem in CONCRETADOS:
+        return PSI_C_P_NAO_FISSURADO, "ψ_c,P = 1,4 (sem fissuras em serviço pela análise)"
+    return 1.0, "ψ_c,P = 1,0 (fissurado)"
+
+
+@dataclass(frozen=True)
+class FacePlacaDeCisalhamento:
+    """Uma face da placa de cisalhamento contra o concreto (ACI 318-19 17.11.2.1.1), em mm.
+
+    ``largura`` é a medida perpendicular à cortante; ``altura`` é a profundidade da área de contato
+    abaixo da superfície do concreto (h_ef,sl): na face larga (cortante ao longo de ℓx), a faixa de
+    2·t_sl da superfície (17.11.2.1.1 b, placa sem enrijecedores); na ponta (cortante ao longo de
+    ℓy), a placa trabalha no próprio plano, como a borda de um enrijecedor (17.11.2.1.1 d), e vale
+    a profundidade enterrada inteira.
+    """
+
+    eixo: int  # 0: cortante ao longo de ℓx (face larga); 1: ao longo de ℓy (ponta da placa)
+    largura: float
+    espessura: float  # a medida da placa na direção da cortante
+    altura: float
+
+    @property
+    def area(self) -> float:
+        return self.largura * self.altura
+
+
+def faces_da_placa_de_cisalhamento(
+    e: EntradaBase, g: Geometria
+) -> tuple[FacePlacaDeCisalhamento, FacePlacaDeCisalhamento]:
+    """As duas faces que encostam no concreto: a larga (ℓx) e a ponta (ℓy)."""
+    h_sl = max(e.b_v_mm - g.e_n, 0.0)  # enterrada, abaixo da superfície do concreto
+    larga = FacePlacaDeCisalhamento(0, e.b_h_mm, e.t_pv_mm, min(2 * e.t_pv_mm, h_sl))
+    ponta = FacePlacaDeCisalhamento(1, e.t_pv_mm, e.b_h_mm, h_sl)
+    return larga, ponta
+
+
+def psi_brg_sl(
+    e: EntradaBase, g: Geometria, forcas: Sequence[float], a_se: float
+) -> tuple[float, str]:
+    """ψ_brg,sl da carga axial no esmagamento da placa de cisalhamento (ACI 318-19 17.11.2.2.1)."""
+    p_u = e.n_sd_kN * 1e3  # + compressão
+    if p_u > 0:
+        psi = min(1 + 4 * p_u / (g.lx * g.ly * fc_da_aci(e)), 2.0)
+        return psi, (
+            f"ψ_brg,sl = 1 + 4·P_u/(A_bp·f′c) ≤ 2 = 1 + 4 × {_n(p_u / 1e3, 1)} kN/({_n(g.lx, 0)} × "
+            f"{_n(g.ly, 0)} × {_n(fc_da_aci(e), 1)}) = {_n(psi, 3)} (compressão)"
+        )
+    if p_u < 0:
+        tracionados = sum(1 for f in forcas if f > 0) or len(forcas)
+        aco = ACOS_CHUMBADOR[e.aco_chumbador]
+        n_sa = a_se * f_uta(aco)
+        psi = max(min(1 + p_u / (tracionados * n_sa), 1.0), 0.0)
+        return psi, (
+            f"ψ_brg,sl = 1 + P_u/(n·N_sa) ≤ 1 = 1 − {_n(abs(p_u) / 1e3, 1)} kN/({tracionados} × "
+            f"{_n(n_sa / 1e3, 1)} kN) = {_n(psi, 3)} (tração; N_sa = A_se·f_uta, nominal)"
+        )
+    return 1.0, "ψ_brg,sl = 1 (sem força axial)"
+
+
+def esmagamento_da_placa_de_cisalhamento(
+    e: EntradaBase, face: FacePlacaDeCisalhamento, psi: float
+) -> float:
+    """φ·V_brg,sl = 0,65·1,7·f′c·A_ef,sl·ψ_brg,sl (ACI 318-19 17.11.2.1), em N."""
+    return (
+        PHI_PLACA_DE_CISALHAMENTO
+        * CONTATO_DA_PLACA_DE_CISALHAMENTO
+        * fc_da_aci(e)
+        * face.area
+        * psi
+    )
+
+
+def torcao_na_placa_de_cisalhamento(v: float, v_rd: float, largura: float) -> float:
+    """M_z resistente (N·mm) da placa de cisalhamento que já leva a cortante v (N).
+
+    A face encosta com a tensão de contato máxima numa parte da largura e na face oposta no resto
+    (distribuição plástica, estaticamente admissível): com q = V_rd/b, a força líquida dá V e o
+    binário dá M_z,Rd = b·(V_Rd² − V²)/(4·V_Rd). Sem cortante, b·V_Rd/4."""
+    if v_rd <= 0 or v >= v_rd:
+        return 0.0
+    return largura * (v_rd**2 - v**2) / (4 * v_rd)
+
+
+def binario_da_placa_de_cisalhamento(e: EntradaBase, g: Geometria) -> tuple[float, float, str]:
+    """(ΔM, ΔM_y, conta) em kN·m: o binário entre a cortante e a reação na placa de cisalhamento.
+
+    ACI 318-19 17.11.1.1.9: a reação fica abaixo da superfície do concreto, no centro da área de
+    contato, e o binário dela com a cortante (no plano da placa de base) entra na tração dos
+    chumbadores. O braço vai do fundo da placa de base ao centro da área de contato: e_n + h_ef,sl/2.
+    A cortante para +x comprime o lado +x (o mesmo sentido de M > 0); sem direção conhecida, o
+    binário soma no sentido do momento informado.
+    """
+    if e.cortante != CORTANTE_PLACA or not e.v_sd_kN:
+        return 0.0, 0.0, ""
+    larga, ponta = faces_da_placa_de_cisalhamento(e, g)
+    braco_x = g.e_n + larga.altura / 2
+    braco_y = g.e_n + ponta.altura / 2
+    if e.vx_kN is not None or e.vy_kN is not None:
+        vx, vy = e.vx_kN or 0.0, e.vy_kN or 0.0
+    else:
+        vx = math.copysign(e.v_sd_kN, e.m_sd_kNm or 1.0)
+        vy = 0.0
+    dm, dm_y = vx * braco_x / 1000, vy * braco_y / 1000
+    partes = []
+    if dm:
+        partes.append(
+            f"ΔM = V_x·(e_n + h_ef,sl/2) = {_n(vx, 2)} kN × ({_n(g.e_n, 0)} + {_n(larga.altura / 2, 1)}) mm "
+            f"= {_n(dm, 3)} kN·m"
+        )
+    if dm_y:
+        partes.append(
+            f"ΔM_y = V_y·(e_n + h_sl/2) = {_n(vy, 2)} kN × ({_n(g.e_n, 0)} + {_n(ponta.altura / 2, 1)}) mm "
+            f"= {_n(dm_y, 3)} kN·m"
+        )
+    if not partes:
+        return 0.0, 0.0, ""
+    sem_direcao = e.vx_kN is None and e.vy_kN is None
+    texto = (
+        "; ".join(partes)
+        + (" (cortante sem direção: no sentido do momento informado)" if sem_direcao else "")
+        + f". Momentos usados no equilíbrio da placa e dos chumbadores: M = "
+        f"{_n(e.m_sd_kNm, 2)} + {_n(dm, 3)} = {_n(e.m_sd_kNm + dm, 2)} kN·m"
+        + (
+            f", M_y = {_n(e.m_sd_y_kNm, 2)} + {_n(dm_y, 3)} = {_n(e.m_sd_y_kNm + dm_y, 2)} kN·m"
+            if dm_y or e.m_sd_y_kNm
+            else ""
+        )
+    )
+    return dm, dm_y, texto
+
+
+#: O começo do nome das condições de validade de um método (dispensáveis com justificativa).
+PREFIXO_CONDICAO = "Condição do método"
+LINHA_ALAVANCA_NA_PLACA = "Placa de base: sem efeito alavanca nos chumbadores (placa rígida)"
+
+
+def limites_da_aci(e: EntradaBase, tab: LinhaTabela18) -> list[Verificacao]:
+    """Os limites de aplicação do Capítulo 17 da ACI 318-19 (17.3), quando ele é usado.
+
+    17.3.1: o f′c das contas vai até 69 MPa (concretados) e 55 MPa (pós-instalados) — acima disso
+    as contas usam o teto, dito numa linha informativa; o pós-instalado acima de 55 MPa pede ensaio.
+    17.3.2: as contas de ruptura do concreto valem até d_a = 4 in (101,6 mm)."""
+    if not (ancoragem_verificada(e) or e.cortante == CORTANTE_PLACA):
+        return []
+    ref = "ACI 318-19 17.3"
+    linhas: list[Verificacao] = []
+    teto = FC_MAXIMO_ACI_CONCRETADO if e.ancoragem in CONCRETADOS else FC_MAXIMO_ACI_POS_INSTALADO
+    if e.fck_MPa > teto:
+        linhas.append(
+            _info(
+                "Concreto: f′c limitado nas contas da ACI",
+                f"f_ck = {_n(e.fck_MPa, 0)} MPa > {_n(teto, 0)} MPa: as contas do Capítulo 17 usam "
+                f"f′c = {_n(teto, 0)} MPa",
+                f"{ref}.1",
+            )
+        )
+        if e.ancoragem in POS_INSTALADOS:
+            linhas.append(
+                _limite(
+                    f"{PREFIXO_CONDICAO}: pós-instalado em concreto até 55 MPa",
+                    False,
+                    f"{ref}.1",
+                    f"f_ck = {_n(e.fck_MPa, 0)} MPa: acima de 8000 psi (55 MPa) o pós-instalado só "
+                    "com ensaio que comprove o desempenho",
+                )
+            )
+    if tab.d_b > D_A_MAXIMO_ACI + 1e-9 and ancoragem_verificada(e):
+        linhas.append(
+            _limite(
+                f"{PREFIXO_CONDICAO}: d_a ≤ 4 in (101,6 mm) nas contas de ruptura do concreto",
+                False,
+                f"{ref}.2",
+                f"d_b = {_n(tab.d_b, 1)} mm > 101,6 mm: as fórmulas do cone e da ruptura da borda "
+                "(17.6.2 e 17.7.2) foram aferidas até 4 in",
+            )
+        )
+    return linhas
+
+
+def efeito_alavanca(
+    e: EntradaBase,
+    g: Geometria,
+    tab: LinhaTabela18,
+    forcas: Sequence[float],
+    c: sd.Coeficientes,
+) -> Verificacao | None:
+    """A placa rígida o bastante para não haver efeito alavanca nos chumbadores tracionados.
+
+    NBR 8800:2025 6.3.5 (:func:`core.bolted_connection.alavanca_2025`): t ≥ t_rígida =
+    √[4·(b − 0,5·d_b)·F_t·γ_a1/(p·f_u)], b do chumbador à face da mesa (o balanço m da conta a
+    45°), p a largura b_eff aberta a 45° e F_t a força dele. As contas da 6.7 supõem a placa rígida;
+    esta linha confere essa hipótese no chumbador mais exigente (só os externos às mesas: entre
+    as mesas a placa trabalha apoiada em três lados, fora do modelo de T-stub)."""
+    aberturas = aberturas_a_45_graus(g, tuple(forcas))
+    if not aberturas:
+        return None
+    fu_placa = ACOS[e.aco_placa][1]
+    f_t_rd = 0.75 * math.pi * tab.d_b**2 / 4 * ACOS_CHUMBADOR[e.aco_chumbador].f_u / c.a2
+    pior: tuple[Any, AberturaA45, float] | None = None
+    for ab in aberturas:
+        a_borda = g.lx / 2 - abs(ab.x)
+        if ab.m <= 0.5 * tab.d_b + 1e-9 or a_borda <= 0 or tab.d_f >= ab.b_eff:
+            continue
+        try:
+            resultado = alavanca_2025(
+                a=a_borda, b=ab.m, p=ab.b_eff, d_b=tab.d_b, d_f=tab.d_f, t=e.t_placa_mm,
+                f_u=fu_placa, F_t0_Sd=ab.f / 1e3, F_t_Rd=f_t_rd / 1e3, gama_a1=c.a1,
+            )  # fmt: skip
+        except ValueError:
+            continue
+        if pior is None or resultado.t_rigida_mm > pior[0].t_rigida_mm:
+            pior = (resultado, ab, a_borda)
+    if pior is None:
+        return None
+    resultado, ab, a_borda = pior
+    return Verificacao(
+        LINHA_ALAVANCA_NA_PLACA,
+        resultado.t_rigida_mm,
+        e.t_placa_mm,
+        "mm",
+        f"{REF} 6.3.5",
+        f"chumbador em ({_n(ab.x, 0)}; {_n(ab.y, 0)}) mm com F_t = {_n(ab.f / 1e3, 2)} kN: t_rígida = "
+        f"√[4·(b − 0,5·d_b)·F_t·γ_a1/(p·f_u)] = √[4 × ({_n(ab.m, 1)} − {_n(0.5 * tab.d_b, 1)}) × "
+        f"{_n(ab.f / 1e3, 2)} kN × {_n(c.a1)}/({_n(ab.b_eff, 1)} × {_n(fu_placa, 0)})] = "
+        f"{_n(resultado.t_rigida_mm, 1)} mm; b = m até a face da mesa, p = b_eff a 45°, a = "
+        f"{_n(a_borda, 0)} mm até a borda; com t_p ≥ t_rígida a placa não descola na borda e as "
+        "forças nos chumbadores são as da placa rígida",
+    )
+
+
+LINHA_PLACA_DE_CISALHAMENTO = "Cortante: placa de cisalhamento"
+LINHA_BINARIO_DA_PLACA = "Placa de cisalhamento: binário da reação na tração dos chumbadores"
+
+
+def condicoes_da_placa_de_cisalhamento(
+    e: EntradaBase, g: Geometria, tab: LinhaTabela18, forcas: Sequence[float]
+) -> list[Verificacao]:
+    """As condições do método da ACI 318-19 17.11.1.1 que dependem da base (OK ou NÃO OK).
+
+    17.11.1.1.2: ao menos 4 chumbadores. 17.11.1.1.8: com chumbadores tracionados, h_ef/h_sl ≥
+    2,5 e h_ef/c_sl ≥ 2,5 — h_sl a parte enterrada da placa de cisalhamento e c_sl a distância do
+    chumbador tracionado mais afastado ao eixo dela (no centro da placa), na direção da cortante.
+    """
+    ref = "ACI 318-19 17.11.1.1"
+    linhas: list[Verificacao] = []
+    n = len(g.posicoes)
+    if n < CHUMBADORES_MINIMOS_DA_PLACA_DE_CISALHAMENTO:
+        linhas.append(
+            _limite(
+                f"{PREFIXO_CONDICAO}: placa de cisalhamento com ao menos 4 chumbadores",
+                False,
+                f"{ref}.2",
+                f"n_b = {n} < 4: o método da 17.11 pede ao menos 4 chumbadores (a 17.11.1.1 admite "
+                "outro método, demonstrado por análise ou ensaio)",
+            )
+        )
+    tracionados = [(x, y) for (x, y), f in zip(g.posicoes, forcas, strict=True) if f > 0]
+    if not tracionados:
+        return linhas
+    h_ef = embutimento(e, tab)
+    h_sl = max(e.b_v_mm - g.e_n, 0.0)
+    if h_sl > 0:
+        razao = h_ef / h_sl
+        linhas.append(
+            _limite(
+                f"{PREFIXO_CONDICAO}: h_ef/h_sl ≥ 2,5 (placa de cisalhamento e chumbadores tracionados)",
+                razao >= RAZAO_MINIMA_DA_PLACA_DE_CISALHAMENTO - 1e-9,
+                f"{ref}.8 a",
+                f"h_ef = {_n(h_ef, 0)} mm, h_sl = b_v − e_n = {_n(h_sl, 0)} mm: h_ef/h_sl = "
+                f"{_n(razao, 2)}",
+            )
+        )
+    componentes = e.vx_kN is not None or e.vy_kN is not None
+    eixos = [k for k, v in ((0, e.vx_kN), (1, e.vy_kN)) if v] if componentes else [0]
+    for eixo in eixos:
+        c_sl = max(abs(p[eixo]) for p in tracionados)
+        if c_sl <= 0:
+            continue
+        razao = h_ef / c_sl
+        direcao = "ℓx" if eixo == 0 else "ℓy"
+        linhas.append(
+            _limite(
+                f"{PREFIXO_CONDICAO}: h_ef/c_sl ≥ 2,5 ao longo de {direcao} (placa de cisalhamento e "
+                "chumbadores tracionados)",
+                razao >= RAZAO_MINIMA_DA_PLACA_DE_CISALHAMENTO - 1e-9,
+                f"{ref}.8 b",
+                f"c_sl = {_n(c_sl, 0)} mm, do chumbador tracionado mais afastado ao eixo da placa de "
+                f"cisalhamento, ao longo da cortante: h_ef/c_sl = {_n(h_ef, 0)}/{_n(c_sl, 0)} = "
+                f"{_n(razao, 2)}",
+            )
+        )
+    return linhas
+
+
 def ruptura_a_frente_da_placa_de_cisalhamento(
     e: EntradaBase, g: Geometria, tab: LinhaTabela18, v_sd: float
-) -> tuple[float, float, str] | None:
-    """(V_Sd, φ·V_cb, conta) do concreto à frente da placa de cisalhamento (ACI 17.11.3).
+) -> tuple[float, float, str, dict[str, Any]] | None:
+    """(V_Sd, φ·V_cb,sl, conta) do concreto à frente da placa de cisalhamento (ACI 318-19 17.11.3).
 
-    A placa no centro da base; vale a pior das duas orientações (a cortante não tem direção
-    conhecida). c_a1 da face que empurra à face do bloco; A_Vc com a altura h_ef,sl + 1,5·c_a1
-    (limitada por h_a), descontada a área de apoio da placa, b_h·h_ef,sl; V_b = 3,7·√f_c·c_a1^1,5.
+    A placa no centro da base. Sem direção conhecida, a cortante vai contra a face larga e vale a
+    pior das duas orientações da placa no bloco; com as componentes, V_x na face larga (para a face
+    ℓx do bloco) e V_y na ponta (para a face ℓy), cada uma com a própria área de contato
+    (:func:`faces_da_placa_de_cisalhamento`). c_a1 da face que empurra à face do bloco; A_Vc com a
+    altura h_ef,sl + 1,5·c_a1 (limitada por h_a) e a largura da placa + 1,5·c_a1 de cada lado
+    (limitada pelo bloco), descontada a área de contato A_ef,sl (17.11.3.1.1); V_b pela 17.7.2.2.1b,
+    3,7·√f′c·c_a1^1,5; φ = 0,65 (17.11.1.1.6).
     """
     if v_sd <= 0:
         return None
     bx, by, informado = bloco_para_o_cone(e, g, tab)
     h_a, altura = altura_do_bloco(e, g, tab)
-    h_sl = max(e.b_v_mm - g.e_n, 0.0)
-    raiz = math.sqrt(e.fck_MPa)
-    pior: tuple[float, float, str] | None = None
-    orientacoes = [
-        (bx / 2 - abs(e.desloc_x_mm), by / 2 - abs(e.desloc_y_mm), "ℓx"),
-        (by / 2 - abs(e.desloc_y_mm), bx / 2 - abs(e.desloc_x_mm), "ℓy"),
-    ]
-    if e.vx_kN is not None or e.vy_kN is not None:
-        if not e.vx_kN:
-            return None
-        v_sd = abs(e.vx_kN) * 1000
-        sinal = 1 if e.vx_kN > 0 else -1
-        orientacoes = [
-            (
-                bx / 2 - sinal * e.desloc_x_mm,
-                by / 2 - abs(e.desloc_y_mm),
-                "ℓx +" if sinal > 0 else "ℓx −",
+    fc = fc_da_aci(e)
+    raiz = math.sqrt(fc)
+    psi_c, texto_psi_c = psi_c_v(e)
+    larga, ponta = faces_da_placa_de_cisalhamento(e, g)
+    # (V, face, meia medida do bloco na direção da cortante, meia medida transversal, rótulo)
+    casos: list[tuple[float, FacePlacaDeCisalhamento, float, float, str]] = []
+    componentes = e.vx_kN is not None or e.vy_kN is not None
+    if componentes:
+        for v_kn, face, desloc_l, meia_l_bloco, desloc_t, meia_t_bloco, eixo in (
+            (e.vx_kN or 0.0, larga, e.desloc_x_mm, bx / 2, e.desloc_y_mm, by / 2, "ℓx"),
+            (e.vy_kN or 0.0, ponta, e.desloc_y_mm, by / 2, e.desloc_x_mm, bx / 2, "ℓy"),
+        ):
+            if not v_kn:
+                continue
+            sinal = 1 if v_kn > 0 else -1
+            casos.append(
+                (
+                    abs(v_kn) * 1000,
+                    face,
+                    meia_l_bloco - sinal * desloc_l,
+                    meia_t_bloco - abs(desloc_t),
+                    f"{eixo} {'+' if sinal > 0 else '−'}",
+                )
             )
+    else:
+        casos = [
+            (v_sd, larga, bx / 2 - abs(e.desloc_x_mm), by / 2 - abs(e.desloc_y_mm), "ℓx"),
+            (v_sd, larga, by / 2 - abs(e.desloc_y_mm), bx / 2 - abs(e.desloc_x_mm), "ℓy"),
         ]
-    for meia_l, meia_t, direcao in orientacoes:
-        c1 = meia_l - e.t_pv_mm / 2
+    pior: tuple[float, float, str, dict[str, Any]] | None = None
+    for v, face, meia_l, meia_t, direcao in casos:
+        c1 = meia_l - face.espessura / 2
         if c1 <= 0:
             continue
-        c2 = meia_t - e.b_h_mm / 2
-        largura = 2 * min(e.b_h_mm / 2 + 1.5 * c1, meia_t)
-        a_vc = max(largura * min(h_sl + 1.5 * c1, h_a) - e.b_h_mm * h_sl, 0.0)
+        h_ef = face.altura
+        c2 = meia_t - face.largura / 2
+        largura = 2 * min(face.largura / 2 + 1.5 * c1, meia_t)
+        a_vc = max(largura * min(h_ef + 1.5 * c1, h_a) - face.area, 0.0)
         a_vco = 4.5 * c1 * c1
         psi_ed = 1.0 if c2 >= 1.5 * c1 else 0.7 + 0.3 * max(c2, 0.0) / (1.5 * c1)
         psi_h = max(1.0, math.sqrt(1.5 * c1 / h_a))
         v_b = 3.7 * raiz * c1**1.5
-        resistente = PHI_CORTANTE_CONCRETO * a_vc / a_vco * psi_ed * psi_h * v_b
+        resistente = PHI_PLACA_DE_CISALHAMENTO * a_vc / a_vco * psi_ed * psi_c * psi_h * v_b
+        onde = (
+            "face larga, h_ef,sl = mín(2·t_pv; b_v − e_n)"
+            if face.eixo == 0
+            else "ponta da placa (no próprio plano), h_ef,sl = b_v − e_n"
+        )
         texto = (
-            f"cortante ao longo de {direcao}: φ·V_cb = 0,70 × (A_Vc/A_Vco)·ψ_ed,V·ψ_h,V·V_b = 0,70 × "
-            f"({_n(a_vc / 1e3, 1)}/{_n(a_vco / 1e3, 1)}) × {_n(psi_ed, 3)} × {_n(psi_h, 3)} × "
-            f"{_n(v_b / 1e3, 1)} kN; V_b = 3,7·√f_c·c_a1^1,5, c_a1 = {_n(c1, 0)} mm, h_ef,sl = "
-            f"b_v − e_n = {_n(h_sl, 0)} mm (área de apoio descontada de A_Vc); "
+            f"cortante ao longo de {direcao} ({onde} = {_n(h_ef, 0)} mm): φ·V_cb,sl = 0,65 × "
+            f"(A_Vc/A_Vco)·ψ_ed,V·ψ_c,V·ψ_h,V·V_b = 0,65 × ({_n(a_vc / 1e3, 1)}/{_n(a_vco / 1e3, 1)}) "
+            f"× {_n(psi_ed, 3)} × {_n(psi_c, 2)} × {_n(psi_h, 3)} × {_n(v_b / 1e3, 1)} kN; V_b = "
+            f"3,7·√f′c·c_a1^1,5, c_a1 = {_n(c1, 0)} mm, c_a2 = {_n(max(c2, 0.0), 0)} mm, A_Vc sem a "
+            f"área de contato A_ef,sl = {_n(face.area / 100, 1)} cm²; {texto_psi_c}; "
             f"{_texto_do_bloco(bx, by, h_a, informado, altura)}"
         )
-        if pior is None or resistente < pior[1]:
-            pior = (v_sd, resistente, texto)
+        razao = v / resistente if resistente > 0 else math.inf
+        if pior is None or razao > (pior[0] / pior[1] if pior[1] > 0 else math.inf):
+            # o que o desenho usa: o eixo da cortante, a face, c_a1, A_Vc (mm, do centro da placa)
+            detalhe = {
+                "eixo": face.eixo if componentes else (0 if direcao == "ℓx" else 1),
+                "rotacionada": not componentes and direcao == "ℓy",
+                "sinal": -1 if direcao.endswith("−") else 1,
+                "c1": c1, "h_ef": h_ef, "largura_face": face.largura, "espessura": face.espessura,
+                "de": -min(face.largura / 2 + 1.5 * c1, meia_t),
+                "ate": min(face.largura / 2 + 1.5 * c1, meia_t),
+                "altura": min(h_ef + 1.5 * c1, h_a), "h_a": h_a, "bx": bx, "by": by,
+                "a_vc": a_vc, "a_vco": a_vco, "meia_l": meia_l, "meia_t": meia_t,
+                "v": v, "resistente": resistente,
+            }  # fmt: skip
+            pior = (v, resistente, texto, detalhe)
     return pior
 
 
@@ -3124,6 +3676,9 @@ class FlexaoNaArgamassa:
     a_se: float
     f_y: float
     gama_a1: float
+    # 1 sem restrição à rotação no topo (balanço); 2 com o topo impedido de girar (curvatura dupla)
+    alfa_m: float = 1.0
+    descricao_do_braco: str = ""
 
     @property
     def sigma(self) -> float:
@@ -3134,10 +3689,14 @@ class FlexaoNaArgamassa:
         return self.f_y / self.gama_a1
 
     def texto(self) -> str:
+        braco = self.descricao_do_braco or (
+            f"braço b = e_n + t_p/2 + Δ = {_n(self.braco, 1)} mm (a força no meio da chapa em "
+            "contato, sem restrição à rotação, sem apoio lateral do graute)"
+        )
+        momento = f"M = V_i·b/α_M = V_i·b/{_n(self.alfa_m, 0)}" if self.alfa_m != 1 else "M = V_i·b"
         return (
             f"n_engatados = {self.n_engatados} (os mesmos do aço à cortante): V_i = "
-            f"{_n(self.v_i / 1e3, 2)} kN; braço b = e_n + t_p/2 + Δ = {_n(self.braco, 1)} mm (a "
-            "força no meio da chapa em contato, sem restrição à rotação, sem apoio lateral do graute); M = V_i·b = "
+            f"{_n(self.v_i / 1e3, 2)} kN; {braco}; {momento} = "
             f"{_n(self.momento / 1e3, 1)} kN·mm; na rosca, d_s = √(4·A_se/π) = {_n(self.d_s, 2)} mm, "
             f"W = π·d_s³/32 = {_n(self.w, 0)} mm³ e M_Rd pela plastificação da barra redonda, "
             f"Z·f_y ≤ 1,5·W·f_y (NBR 8800 5.4.2.2): σ_b = M/(1,5·W) = {_n(self.sigma_b, 1)} MPa; "
@@ -3159,24 +3718,29 @@ def flexao_na_argamassa(
     gama_a1: float,
     *,
     acrescimo_mm: float = 0.0,
+    v_i: float | None = None,
+    alfa_m: float = 1.0,
+    descricao_do_braco: str = "",
 ) -> FlexaoNaArgamassa:
     """Flexão do chumbador na argamassa com a tração dele (N, mm, MPa).
 
     A rosca passa pela camada de argamassa: a seção é a da área resistente (d_s); o momento
     resistente é o da plastificação da barra redonda maciça, limitado a 1,5·W·f_y (NBR 8800
-    5.4.2.2), e a interação com a tração é linear.
+    5.4.2.2), e a interação com a tração é linear. ``v_i`` é a cortante do chumbador mais
+    carregado (sem ela, V_Sd/n_engatados); ``alfa_m`` = 2 quando o topo não gira (curvatura dupla).
     """
     n = max(n_engatados, 1)
-    v_i = v_sd / n
+    v_i = v_sd / n if v_i is None else v_i
     braco = e_n + t_p / 2 + acrescimo_mm
-    momento = v_i * braco
+    momento = v_i * braco / alfa_m
     d_s = math.sqrt(4 * a_se / math.pi)
     w = math.pi * d_s**3 / 32
     sigma_b = momento / (FATOR_PLASTICO_REDONDO * w)
     sigma_t = f_t / a_se
     return FlexaoNaArgamassa(
-        n, v_i, braco, momento, d_s, w, sigma_b, sigma_t, f_t, a_se, f_y, gama_a1
-    )
+        n, v_i, braco, momento, d_s, w, sigma_b, sigma_t, f_t, a_se, f_y, gama_a1, alfa_m,
+        descricao_do_braco,
+    )  # fmt: skip
 
 
 #: Linhas da ancoragem à tração e à cortante que entram na interação da ACI 318-19 17.8.
@@ -3296,7 +3860,7 @@ def diametros_por_criterio(
         if e.ancoragem == ANCORAGEM_PORCA and e.chapa_na_ponta_mm <= 1.5 * tab.d_b + 3.2:
 
             def cabeca(d: float) -> float:  # só a porca pesada na ponta
-                return PHI_CONCRETADO * 8 * (math.sqrt(3) / 2 * (1.5 * d + 3.2) ** 2 - math.pi * d**2 / 4) * e.fck_MPa  # fmt: skip
+                return PHI_CONCRETADO * psi_c_p(e)[0] * 8 * (math.sqrt(3) / 2 * (1.5 * d + 3.2) ** 2 - math.pi * d**2 / 4) * fc_da_aci(e)  # fmt: skip
 
             linhas.append(
                 (
@@ -3308,7 +3872,7 @@ def diametros_por_criterio(
         elif e.ancoragem == ANCORAGEM_GANCHO:
 
             def gancho(d: float) -> float:
-                return PHI_CONCRETADO * 0.9 * e.fck_MPa * min(e.e_h_mm or 4.5 * d, 4.5 * d) * d
+                return PHI_CONCRETADO * psi_c_p(e)[0] * 0.9 * fc_da_aci(e) * min(e.e_h_mm or 4.5 * d, 4.5 * d) * d  # fmt: skip
 
             linhas.append(
                 (
@@ -3379,8 +3943,14 @@ def da_solda_do_pilar(v: Verificacao) -> bool:
 
 
 def passa_fora_a_solda_do_pilar(r: ResultadoBase) -> bool:
-    """Nenhuma verificação reprova, fora a solda do pilar (que a placa e o chumbador não mudam)."""
-    return all(v.status != "NÃO OK" for v in r.verificacoes if not da_solda_do_pilar(v))
+    """Nenhuma verificação reprova, fora a solda do pilar e o concreto à frente da placa de
+    cisalhamento (que a placa de base e o chumbador não mudam: dependem do perfil, do bloco e da
+    placa de cisalhamento)."""
+    return all(
+        v.status != "NÃO OK"
+        for v in r.verificacoes
+        if not da_solda_do_pilar(v) and v.nome != LINHA_FRENTE_DA_PLACA
+    )
 
 
 def solda_do_pilar_reprova(r: ResultadoBase) -> bool:
@@ -3424,12 +3994,15 @@ def _calcular_um(e: EntradaBase) -> ResultadoBase:
     if e.vx_kN is not None or e.vy_kN is not None:
         e = replace(e, v_sd_kN=math.hypot(e.vx_kN or 0.0, e.vy_kN or 0.0))
     if e.aco_ductil is None:
-        # O padrão conservador para uma barra sem identificação acompanha o da tela.
-        e = replace(
-            e,
-            aco_ductil=e.ancoragem in CONCRETADOS
-            and ACOS_CHUMBADOR[e.aco_chumbador].equivalente_a36,
-        )
+        # ACI 318-19, 2.3: a ductilidade é do aço (pelos mínimos da especificação), não do tipo de
+        # instalação; sem garantia na especificação, o frágil (o mesmo padrão da tela)
+        e = replace(e, aco_ductil=ductilidade_do_catalogo(e.aco_chumbador))
+    # O resultado guarda os momentos informados: o binário da placa de cisalhamento (17.11.1.1.9)
+    # entra só nas contas — senão um novo cálculo pela entrada do registro o somaria de novo.
+    e_informada = e
+    dm_binario, dm_y_binario, texto_binario = binario_da_placa_de_cisalhamento(e, geometria(e))
+    if dm_binario or dm_y_binario:
+        e = replace(e, m_sd_kNm=e.m_sd_kNm + dm_binario, m_sd_y_kNm=e.m_sd_y_kNm + dm_y_binario)
     g = geometria(e)
     if e.m_sd_y_kNm < 0 and g.e_u:
         g = replace(g, y_dorso=-g.y_dorso)  # eixos internos do solver com momentos positivos
@@ -4004,6 +4577,9 @@ def _calcular_um(e: EntradaBase) -> ResultadoBase:
             ),
         )  # fmt: skip
     )
+    alavanca = efeito_alavanca(e, g, tab, forcas, c)
+    if alavanca is not None:
+        linhas.append(alavanca)
     if zona and e.graute_rd_MPa:
         pico = max(w0 + ax * x + ay * y for x, y in zona)
         linhas.append(
@@ -4065,6 +4641,7 @@ def _calcular_um(e: EntradaBase) -> ResultadoBase:
     linhas_ancoragem, avisos_ancoragem = verificar_ancoragem(e, g, tab, tuple(forcas))
     linhas.extend(linhas_ancoragem)
     avisos.extend(avisos_ancoragem)
+    linhas.extend(limites_da_aci(e, tab))
     # ------------------------------------------------------------------ cortante
     inicios.append((GRUPO_CORTANTE, len(linhas)))
     if e.vx_kN is not None or e.vy_kN is not None:
@@ -4097,9 +4674,9 @@ def _calcular_um(e: EntradaBase) -> ResultadoBase:
         modo_v = CORTANTE_DIRETOS
         avisos.append(
             f"Caso {caso}: com tração não há atrito na argamassa (6.7.2.3); a cortante V_Sd = "
-            f"{_n(v_sd / 1e3, 1)} kN foi verificada nos chumbadores (corte do chumbador e flexão na "
-            "argamassa). Para os n chumbadores engatarem juntos, use arruelas soldadas ou placa de "
-            "cisalhamento."
+            f"{_n(v_sd / 1e3, 1)} kN foi verificada nos chumbadores (aço do chumbador à cortante, "
+            "ACI 318-19 17.7.1). Para os n chumbadores engatarem juntos, use arruelas soldadas ou "
+            "placa de cisalhamento."
         )
     elif modo_v == CORTANTE_ATRITO and v_sd > v_rd + 1e-6:
         # compressão pequena: o atrito desta combinação não basta, e a cortante vai aos
@@ -4111,7 +4688,7 @@ def _calcular_um(e: EntradaBase) -> ResultadoBase:
                 f"V_Sd = {_n(v_sd / 1e3, 1)} kN > V_Rd = {_n(v_rd / 1e3, 1)} kN pelo atrito "
                 f"(μ = {_n(e.mu)} sobre a compressão desta combinação, ÷ γ_a2 = {_n(c.a2)}): "
                 f"precisaria de N_Sd ≥ {_n(v_sd * c.a2 / e.mu / 1e3, 0)} kN. A cortante foi "
-                "verificada nos chumbadores (corte e flexão na argamassa)",
+                "verificada nos chumbadores (aço do chumbador à cortante, ACI 318-19 17.7.1)",
                 f"{REF} 6.7.2.3",
             )
         )
@@ -4121,47 +4698,21 @@ def _calcular_um(e: EntradaBase) -> ResultadoBase:
             "foi verificada nos chumbadores, como nas combinações com tração (6.7.2.3). Para os n "
             "chumbadores engatarem juntos, use arruelas soldadas ou placa de cisalhamento."
         )
-    um_so_com_componentes = engatados_sem_arruela(n_b) == 1 and (
-        e.vx_kN is not None or e.vy_kN is not None
-    )
-    # o alerta só quando há o que conferir: torção M_z ou um chumbador só, fora do centro
-    if v_sd and modo_v == CORTANTE_DIRETOS and (e.mz_kNm or um_so_com_componentes):
-        texto_engate = (
-            "A hipótese de engate parcial não determina as reações individuais. "
-            "Verificar forças e momentos do conjunto e mecanismos adicionais."
-        )
-        if um_so_com_componentes:
-            vx, vy = e.vx_kN or 0.0, e.vy_kN or 0.0
-            saldos = [e.mz_kNm - (x * vy - y * vx) / 1000 for x, y in g.posicoes]
-            texto_engate += (
-                " Momento que falta equilibrar se apenas um chumbador levar toda a força "
-                "(ΔM_z = M_z − xᵢ·Vy + yᵢ·Vx): "
-                + ", ".join(f"barra {i}: {_n(saldo, 4)} kN·m" for i, saldo in enumerate(saldos, 1))
-                + "."
-            )
+    if texto_binario:
+        linhas.append(_info(LINHA_BINARIO_DA_PLACA, texto_binario, "ACI 318-19 17.11.1.1.9"))
+    # a cortante de cada chumbador (N), para a tabela da tela e do memorial
+    cortantes_finais: tuple[float, ...] = (0.0,) * len(g.posicoes)
+    razoes_da_interacao: tuple[float, float] | None = None
+    if modo_v == CORTANTE_ATRITO and e.mz_kNm:
+        # o atrito leva a cortante, mas a torção pede um mecanismo que o programa não modela no
+        # atrito: fica explícito, não reprova (o automático já manda a torção aos chumbadores)
         linhas.append(
             _alerta(
-                "Equilíbrio do cortante nos chumbadores",
-                "Contato nos furos e equilíbrio de momentos",
-                texto_engate,
-            )
-        )
-    if e.mz_kNm:
-        linhas.append(
-            _alerta(
-                "Torção na transferência ao concreto",
-                "Modelo do dispositivo de cortante",
-                f"M_z = {_n(e.mz_kNm)} kN·m. Verificar a distribuição torsional no dispositivo e no concreto.",
-            )
-        )
-    if modo_v == CORTANTE_PLACA and (
-        e.vy_kN or (e.vx_kN is None and v_sd > 0 and e.modo_bloco == "verificacao")
-    ):
-        linhas.append(
-            _alerta(
-                "Orientação da placa de cisalhamento",
-                "Geometria do dispositivo",
-                "A placa resiste normal à sua face (ℓx). Verificar a componente paralela e a orientação real.",
+                "Cortante: torção M_z só com o atrito",
+                f"{REF} 6.7.2.3",
+                f"M_z = {_n(e.mz_kNm)} kN·m com a cortante só pelo atrito: a torção no atrito não é "
+                "verificada aqui. Escolha arruelas soldadas (a torção vai aos chumbadores, um a "
+                "um) ou o automático.",
             )
         )
     if modo_v == CORTANTE_ATRITO:
@@ -4194,19 +4745,77 @@ def _calcular_um(e: EntradaBase) -> ResultadoBase:
                 "O atrito é insuficiente para a cortante de cálculo. Sem compressão admissível não há atrito."
             )
     elif modo_v == CORTANTE_PLACA:
+        # o esmagamento do concreto pela ACI 318-19 17.11.2 (a área de contato da 17.11.2.1.1);
+        # a NBR 8800 6.7.2.4 (pressão em toda a parte enterrada) fica ao lado, para comparar
         sigma4 = tensao_resistente_do_concreto(e.fck_MPa, 4.0, e.combinacao)
-        v_rd = sigma4 * max(e.b_v_mm - g.e_n, 0.0) * e.b_h_mm
+        v_rd_nbr = sigma4 * max(e.b_v_mm - g.e_n, 0.0) * e.b_h_mm
+        larga, ponta = faces_da_placa_de_cisalhamento(e, g)
+        psi_brg, texto_psi_brg = psi_brg_sl(e, g, forcas, a_se)
+        componentes = e.vx_kN is not None or e.vy_kN is not None
+        v_face = abs(e.vx_kN or 0.0) * 1e3 if componentes else v_sd
+        v_ponta = abs(e.vy_kN or 0.0) * 1e3 if componentes else 0.0
+        v_rd = esmagamento_da_placa_de_cisalhamento(e, larga, psi_brg)
+        fc = fc_da_aci(e)
+        texto_face = (
+            f"φ·V_brg,sl = 0,65 × 1,7·f′c·A_ef,sl·ψ_brg,sl = 0,65 × 1,7 × {_n(fc, 1)} × "
+            f"({_n(larga.largura, 0)} × {_n(larga.altura, 0)}) × {_n(psi_brg, 3)}; A_ef,sl na face "
+            f"larga, a faixa de 2·t_pv = {_n(2 * e.t_pv_mm, 0)} mm abaixo da superfície do concreto "
+            f"(17.11.2.1.1 b, placa sem enrijecedores; enterrada b_v − e_n = "
+            f"{_n(max(e.b_v_mm - g.e_n, 0.0), 0)} mm); {texto_psi_brg}"
+            + ("" if componentes else "; a cortante sem direção vai contra a face larga")
+        )
         linhas.append(
             Verificacao(
-                "Cortante: placa de cisalhamento",
-                v_sd / 1e3,
+                LINHA_PLACA_DE_CISALHAMENTO,
+                v_face / 1e3,
                 v_rd / 1e3,
                 "kN",
-                f"{REF} 6.7.2.4",
-                f"V_Rd = σ_c,Rd·(b_v − e_n)·b_h = {_n(sigma4)} × ({_n(e.b_v_mm, 0)} − {_n(g.e_n, 0)}) "
-                f"× {_n(e.b_h_mm, 0)}; σ_c,Rd = 1,7·f_ck/γ_c, com A₂/A₁ = 4 (6.6.5)",
-            )  # fmt: skip
+                "ACI 318-19 17.11.2 e 17.11.1.1.4",
+                texto_face,
+            )
         )
+        if v_ponta > 0:
+            v_rd_ponta = esmagamento_da_placa_de_cisalhamento(e, ponta, psi_brg)
+            linhas.append(
+                Verificacao(
+                    "Cortante: placa de cisalhamento na ponta (V_y)",
+                    v_ponta / 1e3,
+                    v_rd_ponta / 1e3,
+                    "kN",
+                    "ACI 318-19 17.11.2.1.1 d",
+                    f"V_y ao longo da placa: a ponta encosta no concreto no próprio plano, como a "
+                    f"borda de um enrijecedor, em toda a parte enterrada: φ·V_brg,sl = 0,65 × 1,7 × "
+                    f"{_n(fc, 1)} × ({_n(ponta.largura, 0)} × {_n(ponta.altura, 0)}) × "
+                    f"{_n(psi_brg, 3)}; {texto_psi_brg}",
+                )
+            )
+        linhas.append(
+            _info(
+                "Cortante: placa de cisalhamento pela NBR 8800 (comparação)",
+                f"V_Rd = σ_c,Rd·(b_v − e_n)·b_h = {_n(sigma4)} × ({_n(e.b_v_mm, 0)} − "
+                f"{_n(g.e_n, 0)}) × {_n(e.b_h_mm, 0)} = {_n(v_rd_nbr / 1e3, 1)} kN (pressão 1,7·f_ck/γ_c "
+                "em toda a parte enterrada). A verificação vale pela ACI 318-19 17.11.2, com "
+                f"{_n(v_rd / 1e3, 1)} kN: a área de contato da ACI é só a faixa de 2·t_pv junto da "
+                "superfície (a placa sem enrijecedor flete abaixo dela)",
+                f"{REF} 6.7.2.4",
+            )
+        )
+        if e.mz_kNm:
+            m_rd = torcao_na_placa_de_cisalhamento(v_face, v_rd, larga.largura)
+            linhas.append(
+                Verificacao(
+                    "Cortante: placa de cisalhamento à torção M_z",
+                    abs(e.mz_kNm),
+                    m_rd / 1e6,
+                    "kN·m",
+                    "ACI 318-19 17.11.2 (contato nas duas faces)",
+                    f"A face larga encosta com a tensão de contato máxima numa parte da largura e a "
+                    f"face oposta no resto: M_z,Rd = b_h·(V_Rd² − V²)/(4·V_Rd) = {_n(larga.largura, 0)} "
+                    f"× ({_n(v_rd / 1e3, 1)}² − {_n(v_face / 1e3, 1)}²)/(4 × {_n(v_rd / 1e3, 1)}) kN·mm "
+                    f"= {_n(m_rd / 1e6, 3)} kN·m (distribuição plástica estaticamente admissível, "
+                    "com o V_Rd da face larga)",
+                )
+            )
         t_pv_min = math.sqrt(2 * v_sd * (e.b_v_mm + g.e_n) / (e.b_h_mm * fy_d)) if v_sd > 0 else 0.0
         linhas.append(
             Verificacao(
@@ -4228,21 +4837,24 @@ def _calcular_um(e: EntradaBase) -> ResultadoBase:
                 "t_pv ≤ t_p; se for preciso mais, aumentar a espessura da placa de base",
             )  # fmt: skip
         )
+        # a solda pela resistência da placa de cisalhamento da 6.7.2.4 (a da NBR, a maior)
         m_solda = 0.5 * sigma4 * e.b_h_mm * (e.b_v_mm**2 - g.e_n**2)
-        v_rd_placa = v_rd
-        if ancoragem_verificada(e):
-            frente = ruptura_a_frente_da_placa_de_cisalhamento(e, g, tab, v_sd)
-            if frente is not None:
-                linhas.append(
-                    Verificacao(
-                        LINHA_FRENTE_DA_PLACA,
-                        frente[0] / 1e3,
-                        frente[1] / 1e3,
-                        "kN",
-                        f"ACI 318-19 17.11.3 {sd.MARCA_A_CONFIRMAR}",
-                        frente[2],
-                    )
+        v_rd_placa = v_rd_nbr
+        # o concreto à frente dela rompe com qualquer ancoragem (a Tabela 18 dimensiona o bloco
+        # para os chumbadores, não para a placa de cisalhamento): sempre verificado
+        frente = ruptura_a_frente_da_placa_de_cisalhamento(e, g, tab, v_sd)
+        if frente is not None:
+            linhas.append(
+                Verificacao(
+                    LINHA_FRENTE_DA_PLACA,
+                    frente[0] / 1e3,
+                    frente[1] / 1e3,
+                    "kN",
+                    "ACI 318-19 17.11.3 e 17.11.1.1.6",
+                    frente[2],
                 )
+            )
+        linhas.extend(condicoes_da_placa_de_cisalhamento(e, g, tab, forcas))
     else:  # pelos chumbadores: arruelas soldadas ou direto no furo da placa
         soldadas = modo_v == CORTANTE_ARRUELAS
         razoes_v: list[tuple[str, float]] = []
@@ -4362,6 +4974,53 @@ def _calcular_um(e: EntradaBase) -> ResultadoBase:
                 razoes_v.append(
                     (f"arruela {i}", solicitacao / capacidade if capacidade else math.inf)
                 )
+        com_componentes = e.vx_kN is not None or e.vy_kN is not None
+        if not soldadas and v_sd and (e.mz_kNm or (n_eng == 1 and com_componentes)):
+            # direto no furo com torção (ou um chumbador só, fora do centro): a placa gira até
+            # encostar ao menos dois chumbadores; vale o conjunto mais desfavorável
+            engate = cortante_no_engate(
+                g.posicoes,
+                v_sd,
+                None if not com_componentes else (e.vx_kN or 0.0) * 1e3,
+                None if not com_componentes else (e.vy_kN or 0.0) * 1e3,
+                e.mz_kNm * 1e6,
+                n_eng,
+            )
+            if engate is None:
+                linhas.append(
+                    _limite(
+                        "Cortante: equilíbrio no engate dos chumbadores",
+                        False,
+                        "ACI 318-19 17.2.1",
+                        "nenhum conjunto de chumbadores equilibra a torção M_z: altere a "
+                        "disposição ou use arruelas soldadas",
+                    )
+                )
+            else:
+                cortes = engate.cortantes
+                v_i = engate.maxima
+                ids = ", ".join(str(i + 1) for i in engate.engatados)
+                texto_res = (
+                    f". Resíduos: ΣVx − Vx = {_n(engate.residuos[0] / 1e3, 7)} kN, ΣVy − Vy = "
+                    f"{_n(engate.residuos[1] / 1e3, 7)} kN, ΣM − M_z = "
+                    f"{_n(engate.residuos[2] / 1e6, 7)} kN·m"
+                    if engate.residuos is not None
+                    else " (direção da cortante desconhecida: soma dos módulos)"
+                )
+                linhas.append(
+                    _info(
+                        "Cortante: engate dos chumbadores com a torção",
+                        f"folga no furo: a placa gira até encostar {len(engate.engatados)} "
+                        f"chumbadores; de {engate.conjuntos} conjuntos possíveis, o mais "
+                        f"desfavorável é o dos chumbadores {ids}: "
+                        + "; ".join(
+                            f"{i + 1}: {_n(cortes[i] / 1e3, 2)} kN" for i in engate.engatados
+                        )
+                        + f"; V_i,máx = {_n(v_i / 1e3, 2)} kN (M_z = {_n(e.mz_kNm, 2)} kN·m)"
+                        + texto_res,
+                        "ACI 318-19 17.2.1 (análise elástica do conjunto engatado)",
+                    )
+                )
         if not soldadas and v_sd:
             borda = min(min(g.lx / 2 - abs(x), g.ly / 2 - abs(y)) for x, y in g.posicoes)
             passo_real = min(math.dist(a, b) for a, b in combinations(g.posicoes, 2))
@@ -4384,15 +5043,19 @@ def _calcular_um(e: EntradaBase) -> ResultadoBase:
                 )
         f_ut = f_uta(aco_ch)
         aco_v = (PHI_ACO_CORTANTE if e.aco_ductil else 0.60) * 0.6 * a_se * f_ut * FATOR_ARGAMASSA
-        engate = f"V_Sd/n = {_n(v_sd / 1e3, 1)}/{n_eng} = {_n(v_i / 1e3, 2)} kN por chumbador " + (
-            "(os n engatam juntos: furo justo da arruela)"
-            if soldadas
-            else f"(engate desigual: só {n_eng} de {n_b})"
-        )
-        if soldadas and e.mz_kNm:
-            engate = (
-                f"Translação e torção nos {n_eng} chumbadores. V_i,máx = {_n(v_i / 1000, 2)} kN"
+        texto_engate = (
+            f"V_Sd/n = {_n(v_sd / 1e3, 1)}/{n_eng} = {_n(v_i / 1e3, 2)} kN por chumbador "
+            + (
+                "(os n engatam juntos: furo justo da arruela)"
+                if soldadas
+                else f"(engate desigual: só {n_eng} de {n_b})"
             )
+        )
+        if e.mz_kNm or (not soldadas and n_eng == 1 and com_componentes):
+            texto_engate = (
+                f"Translação e torção nos chumbadores que engatam: V_i,máx = {_n(v_i / 1000, 2)} kN"
+            )
+        cortantes_finais = tuple(cortes)
         linhas.append(
             Verificacao(
                 "Chumbador: aço à cortante (ACI 318-19)",
@@ -4400,15 +5063,56 @@ def _calcular_um(e: EntradaBase) -> ResultadoBase:
                 aco_v / 1e3,
                 "kN",
                 "ACI 318-19 17.7.1.2 e 17.7.1.2.1",
-                f"{engate}; φ·V_sa = {_n(0.65 if e.aco_ductil else 0.60)} × 0,6·A_se·f_uta × 0,80 = {_n(0.65 if e.aco_ductil else 0.60)} × 0,6 × {_n(a_se, 0)} × "
+                f"{texto_engate}; φ·V_sa = {_n(0.65 if e.aco_ductil else 0.60)} × 0,6·A_se·f_uta × 0,80 = {_n(0.65 if e.aco_ductil else 0.60)} × 0,6 × {_n(a_se, 0)} × "
                 f"{_n(f_ut, 0)} × 0,80 (0,80 pela argamassa de assentamento, 17.7.1.2.1; f_uta = "
-                f"mín(f_u; 1,9·f_y; 862 MPa))",
+                f"mín(f_u; 1,9·f_y; 862 MPa); φ do aço {'dúctil' if e.aco_ductil else 'frágil ou não comprovado'})",
             )
         )
         razoes_v.append(("aço do chumbador, 17.7.1", v_i / aco_v if aco_v > 0 else math.inf))
         contas["cortante_aco"] = (v_i, n_eng, f_ut)
         if not soldadas:
             v_rd = n_eng * aco_v
+        # graute mais grosso que o padrão da Tabela 18 (ou da fórmula): a ACI só reduz V_sa em
+        # 20 % (17.7.1.2.1) e não trata a camada espessa — verificação complementar da flexão do
+        # chumbador entre o concreto e a placa (o braço da EN 1992-4:2018 6.2.2.3)
+        e_n_padrao = disposicoes(replace(e, e_n_mm=0.0)).e_n
+        if g.e_n > e_n_padrao + 0.5 and v_i > 0:
+            meio_d = 0.5 * tab.d_b
+            if soldadas:  # a força no meio da arruela soldada; o topo não gira (α_M = 2)
+                acrescimo = meio_d + e.t_placa_mm / 2 + g.t_arruela / 2
+                alfa_m = 2.0
+                descricao = (
+                    f"braço b = 0,5·d_b + e_n + t_p + t_a/2 = {_n(meio_d, 1)} + {_n(g.e_n, 0)} + "
+                    f"{_n(e.t_placa_mm, 1)} + {_n(g.t_arruela / 2, 1)} = "
+                    f"{_n(g.e_n + e.t_placa_mm / 2 + acrescimo, 1)} mm (a força no meio da arruela "
+                    "soldada; o engaste a 0,5·d_b abaixo da superfície do concreto); arruela soldada "
+                    "com furo justo e porca: o topo não gira, α_M = 2"
+                )
+            else:  # a força no meio da placa; o furo folgado deixa o topo girar (α_M = 1)
+                acrescimo = meio_d
+                alfa_m = 1.0
+                descricao = (
+                    f"braço b = 0,5·d_b + e_n + t_p/2 = {_n(meio_d, 1)} + {_n(g.e_n, 0)} + "
+                    f"{_n(e.t_placa_mm / 2, 1)} = {_n(g.e_n + e.t_placa_mm / 2 + acrescimo, 1)} mm "
+                    "(a força no meio da placa; o engaste a 0,5·d_b abaixo da superfície do "
+                    "concreto); furo folgado: o topo gira, α_M = 1"
+                )
+            flexao = flexao_na_argamassa(
+                v_sd, n_eng, f_t, g.e_n, e.t_placa_mm, a_se, aco_ch.f_y, c.a1,
+                acrescimo_mm=acrescimo, v_i=v_i, alfa_m=alfa_m, descricao_do_braco=descricao,
+            )  # fmt: skip
+            linhas.append(
+                Verificacao(
+                    LINHA_FLEXAO_NA_ARGAMASSA,
+                    flexao.sigma,
+                    flexao.limite,
+                    "MPa",
+                    f"verificação complementar: EN 1992-4:2018 6.2.2.3 (braço) e {REF} 5.4.2.2",
+                    f"graute e_n = {_n(g.e_n, 0)} mm, mais grosso que o padrão de "
+                    f"{_n(e_n_padrao, 0)} mm: a ACI 318-19 só reduz V_sa (0,80) e não trata a camada "
+                    f"espessa; " + flexao.texto(),
+                )
+            )
         if ancoragem_verificada(e):
             for nome, conta, ref_aci in (
                 (LINHA_RUPTURA_DA_BORDA, ruptura_da_borda_por_cortante, "17.7.2"),
@@ -4436,17 +5140,23 @@ def _calcular_um(e: EntradaBase) -> ResultadoBase:
                     )
                 )
                 razoes_v.append((ref_aci, valor[0] / valor[1] if valor[1] > 0 else math.inf))
-            if f_t > 0 and v_i > 0:  # com tração nos chumbadores, a 17.8 é obrigatória
-                aco_t = 0.75 * math.pi * tab.d_b**2 / 4 * aco_ch.f_u / c.a2
-                razoes_n = [("aço", f_t / aco_t)]
-                razoes_n += [
-                    (v.referencia.removeprefix("ACI 318-19 "), v.aproveitamento)
-                    for v in linhas_ancoragem
-                    if v.nome in LINHAS_DE_TRACAO_ACI and v.aproveitamento is not None
-                ]
-                texto_n, r_n = max(razoes_n, key=lambda par: par[1])
-                texto_v, r_v = max(razoes_v, key=lambda par: par[1])
-                linhas.append(interacao_tracao_cortante(r_n, r_v, texto_n, texto_v))
+        # com tração nos chumbadores, a 17.8 é obrigatória — as razões só da ACI (o aço à tração
+        # pela 17.6.1, sem misturar a resistência da NBR); também no automático que mandou a
+        # cortante aos chumbadores, mesmo sem a ancoragem no concreto verificada (só o aço)
+        if f_t > 0 and v_i > 0 and (ancoragem_verificada(e) or modo_v == CORTANTE_DIRETOS):
+            phi_n_sa = (PHI_ACO_TRACAO if e.aco_ductil else 0.65) * a_se * f_uta(aco_ch)
+            razoes_n = [("aço, 17.6.1", f_t / phi_n_sa)]
+            razoes_n += [
+                (v.referencia.removeprefix("ACI 318-19 "), v.aproveitamento)
+                for v in linhas_ancoragem
+                if v.nome in LINHAS_DE_TRACAO_ACI
+                and v.nome != LINHA_ACO_TRACAO_ACI
+                and v.aproveitamento is not None
+            ]
+            texto_n, r_n = max(razoes_n, key=lambda par: par[1])
+            texto_v, r_v = max(razoes_v, key=lambda par: par[1])
+            linhas.append(interacao_tracao_cortante(r_n, r_v, texto_n, texto_v))
+            razoes_da_interacao = (r_n, r_v)
     # ------------------------------------------------------------------ soldas
     inicios.append((GRUPO_SOLDAS, len(linhas)))
     solda = bs.solda_do_pilar(
@@ -4802,6 +5512,18 @@ def _calcular_um(e: EntradaBase) -> ResultadoBase:
             + ("; extremidade do pilar faceada (contato)" if e.compressao_por_contato else ""),
         ),
     )
+    if e.cortante == CORTANTE_PLACA:
+        detalhamento = (
+            *detalhamento,
+            (
+                "Placa de cisalhamento",
+                f"{_n(e.b_h_mm, 0)} × {_n(e.t_pv_mm, 1)} mm, enterrada b_v = {_n(e.b_v_mm, 0)} mm "
+                f"abaixo da placa de base ({_n(max(e.b_v_mm - g.e_n, 0.0), 0)} mm no concreto); "
+                f"furos de inspeção do graute Ø {_n(FURO_DE_INSPECAO_MM, 0)} mm na placa de base, "
+                "um de cada lado comprido da placa de cisalhamento, junto da face (ACI 318-19 "
+                "17.11.1.2)",
+            ),
+        )
     diametros: tuple[tuple[str, float | None, str], ...] = ()
     if medidas is not None:
         diametros = diametros_por_criterio(
@@ -4862,6 +5584,7 @@ def _calcular_um(e: EntradaBase) -> ResultadoBase:
     linhas = _invalidar_sem_equilibrio(linhas, inicios, avisos)
     if any(v.nome.startswith("Equilíbrio") and v.status == "NÃO OK" for v in linhas):
         zona, centro_pressao, l_c, sigma_sd = (), None, None, None
+    linhas = aplicar_dispensas(linhas, e.dispensas)
     fins = [inicio for _, inicio in inicios[1:]] + [len(linhas)]
     grupos = tuple(
         (nome, tuple(linhas[inicio:fim]))
@@ -4869,11 +5592,72 @@ def _calcular_um(e: EntradaBase) -> ResultadoBase:
         if fim > inicio
     )
     return ResultadoBase(
-        e, caso, g, sigma_rd, sigma_sd, l_c, f_t, tuple(forcas), t_min, d_min, v_rd,
+        e_informada, caso, g, sigma_rd, sigma_sd, l_c, f_t, tuple(forcas), t_min, d_min, v_rd,
         tuple(linhas), tuple(avisos), detalhamento, grupos, zona,
         disposicoes=tab, por_formula=medidas, diametros=diametros, perna_do_pilar=solda.perna,
         plano_pressao=plano_pressao, centro_pressao=centro_pressao, residuos=(rn,rm1,rm2),
+        cortantes_nos_chumbadores=cortantes_finais,
+        momento_do_binario=(dm_binario, dm_y_binario), interacao=razoes_da_interacao,
     )  # fmt: skip
+
+
+#: As disposições que o responsável técnico pode dispensar com justificativa: regras de
+#: detalhamento e condições de validade de método — nunca resistência nem equilíbrio.
+DISPENSAVEIS = (
+    "Número de chumbadores",
+    "Largura da placa ℓy",
+    "Distância a₁ (furo à borda da placa)",
+    "Espaçamento a₂ entre chumbadores",
+    "Tipo 2: a₁ na direção ℓx",
+    "Concreto: f_ck ≥",
+    "Arruela: largura mínima entre faces da porca",
+    "Argamassa: cabem a porca de nivelamento e a arruela",
+    "Rosca acima do concreto",
+    "Bloco: N_b",
+    "Bloco: B_b",
+    PREFIXO_CONDICAO,
+)
+
+
+#: Verificações complementares, de método fora do adotado (a flexão do chumbador no graute pelo
+#: braço da EN 1992-4, além da ACI): também dispensáveis com justificativa.
+DISPENSAVEIS_COMPLEMENTARES = (LINHA_FLEXAO_NA_ARGAMASSA,)
+
+
+def dispensavel(v: Verificacao) -> bool:
+    """A linha que reprova uma regra de detalhamento, uma condição de método ou uma verificação
+    complementar de outro método (nunca uma resistência do método adotado nem o equilíbrio)."""
+    if v.status != "NÃO OK" or SEM_EQUILIBRIO in (v.formula or ""):
+        return False
+    if v.nome in DISPENSAVEIS_COMPLEMENTARES:
+        return True
+    return v.tipo == "limite" and v.nome.startswith(DISPENSAVEIS)
+
+
+def aplicar_dispensas(
+    linhas: list[Verificacao], dispensas: Sequence[tuple[str, str]]
+) -> list[Verificacao]:
+    """As linhas dispensadas pelo responsável técnico saem ALERTA, com a justificativa dele.
+
+    Só as dispensáveis (:func:`dispensavel`) e com justificativa escrita; a conta original fica
+    depois da justificativa, para o memorial mostrar o que a norma pedia."""
+    justificativas = {nome: texto.strip() for nome, texto in dispensas if texto and texto.strip()}
+    if not justificativas:
+        return linhas
+    saida = []
+    for v in linhas:
+        texto = justificativas.get(v.nome)
+        if texto and dispensavel(v):
+            # o aproveitamento sai da conta (a linha não governa mais), os valores ficam à vista
+            v = replace(
+                v,
+                status="ALERTA",
+                aproveitamento=None,
+                tipo="limite",
+                formula=f"{PREFIXO_DISPENSA}: {texto}. A regra pedia: {v.formula}",
+            )
+        saida.append(v)
+    return saida
 
 
 #: Grupos cujas contas dependem da pressão e das forças nos chumbadores do equilíbrio.
@@ -5139,7 +5923,11 @@ def buscar_base_mais_leve(
                 if grupo == GRUPO_CORTANTE
                 for v in vs
             }
-            if any(v.status == "ALERTA" and v.nome not in do_mecanismo for v in r.verificacoes):
+            # as dispensas do responsável técnico valem para todos os candidatos
+            if any(
+                v.status == "ALERTA" and v.nome not in do_mecanismo and not dispensada(v)
+                for v in r.verificacoes
+            ):
                 continue
             if melhor is None or r.massa_da_placa_kg < melhor.massa_da_placa_kg - 1e-9:
                 melhor = r
@@ -5261,6 +6049,157 @@ def linhas_das_combinacoes(r: ResultadoBase) -> list[dict[str, Any]]:
     return saida
 
 
+def resistencias_do_aco_do_chumbador(r: ResultadoBase) -> tuple[float, float]:
+    """(φ·N_sa, φ·V_sa) de um chumbador pela ACI 318-19 17.6.1 e 17.7.1 (N), com o 0,80 do graute."""
+    e = r.entrada
+    a_se = area_resistente(e, r.linha)
+    f_ut = f_uta(ACOS_CHUMBADOR[e.aco_chumbador])
+    ductil = e.aco_ductil if e.aco_ductil is not None else ductilidade_do_catalogo(e.aco_chumbador)
+    phi_n = (PHI_ACO_TRACAO if ductil else 0.65) * a_se * f_ut
+    phi_v = (PHI_ACO_CORTANTE if ductil else 0.60) * 0.6 * a_se * f_ut * FATOR_ARGAMASSA
+    return phi_n, phi_v
+
+
+def linhas_dos_chumbadores(r: ResultadoBase) -> list[dict[str, Any]]:
+    """A tração e a cortante de cada chumbador, com a numeração do desenho, e a razão de cada uma
+    pela resistência do aço da ACI 318-19 (17.6.1 e 17.7.1). A cortante é a do mecanismo: zero
+    quando o atrito ou a placa de cisalhamento a levam; com folga no furo e sem torção, V/n_eng
+    em qualquer um (não se sabe quais engatam)."""
+    g = r.geometria
+    phi_n, phi_v = resistencias_do_aco_do_chumbador(r)
+    cortantes = r.cortantes_nos_chumbadores or (0.0,) * len(g.posicoes)
+    return [
+        {
+            "Chumbador": i,
+            "x (mm)": round(x, 1),
+            "y (mm)": round(y, 1),
+            "Tração (kN)": round(f / 1e3, 3),
+            "Cortante (kN)": round(v / 1e3, 3),
+            "Tração / φN_sa": f / phi_n if phi_n > 0 else math.inf,
+            "Cortante / φV_sa": v / phi_v if phi_v > 0 else math.inf,
+        }
+        for i, ((x, y), f, v) in enumerate(
+            zip(g.posicoes, r.forcas_nos_chumbadores, cortantes, strict=True), 1
+        )
+    ]
+
+
+def linha_neutra(r: ResultadoBase) -> tuple[Ponto, Ponto] | None:
+    """Os dois pontos onde a linha neutra corta as bordas da placa (mm, do centro), ou None.
+
+    É o lado da zona comprimida que não fica sobre uma borda da placa (no bloco uniforme de uma
+    direção, a reta x = ℓx/2 − ℓ_c)."""
+    g, zona = r.geometria, r.zona_comprimida
+    if not zona:
+        return None
+
+    def na_borda(a: Ponto, b: Ponto) -> bool:
+        return any(
+            abs(a[i] - lado) < 1e-6 and abs(b[i] - lado) < 1e-6
+            for i, meio in ((0, g.lx / 2), (1, g.ly / 2))
+            for lado in (-meio, meio)
+        )
+
+    for i, a in enumerate(zona):
+        b = zona[(i + 1) % len(zona)]
+        if not na_borda(a, b) and math.dist(a, b) > 1e-6:
+            return a, b
+    return None
+
+
+def pressao_maxima(r: ResultadoBase) -> tuple[float, Ponto] | None:
+    """(σ máxima em MPa, onde) da pressão de contato: o vértice mais comprimido da zona."""
+    if not r.zona_comprimida:
+        return None
+    w0, ax, ay = r.plano_pressao
+    ponto = max(r.zona_comprimida, key=lambda p: w0 + ax * p[0] + ay * p[1])
+    return w0 + ax * ponto[0] + ay * ponto[1], ponto
+
+
+def quadro_do_equilibrio(r: ResultadoBase) -> list[tuple[str, str]]:
+    """O equilíbrio da base para conferir à mão: os esforços, a compressão no concreto, a tração
+    nos chumbadores, o que sobra (resíduos), o centro da pressão, a pressão máxima e a linha
+    neutra. Momentos positivos comprimem x e y positivos."""
+    e = r.entrada
+    dm, dm_y = r.momento_do_binario
+    if r.zona_comprimida:
+        area, s1, s2, *_ = _momentos_do_poligono(list(r.zona_comprimida))
+        w0, ax, ay = r.plano_pressao
+        compressao = w0 * area + ax * s1 + ay * s2
+    else:
+        area, compressao = 0.0, 0.0
+    tracao = sum(r.forcas_nos_chumbadores)
+    linhas = [
+        ("N aplicado (+ compressão)", f"{_n(e.n_sd_kN, 2)} kN"),
+        (
+            "Momentos no equilíbrio",
+            f"M = {_n(e.m_sd_kNm + dm, 3)} kN·m; M_y = {_n(e.m_sd_y_kNm + dm_y, 3)} kN·m"
+            + (
+                f" (com o binário da placa de cisalhamento: {_n(dm, 3)} e {_n(dm_y, 3)} kN·m)"
+                if dm or dm_y
+                else ""
+            ),
+        ),
+        (
+            "Compressão no concreto C",
+            f"{_n(compressao / 1e3, 2)} kN na área A_c = {_n(area / 100, 1)} cm²",
+        ),
+        ("Tração nos chumbadores ΣT", f"{_n(tracao / 1e3, 2)} kN"),
+        (
+            "Equilíbrio: C − ΣT − N",
+            f"{_n(r.residuos[0], 6)} kN; momentos: {_n(r.residuos[1], 6)} e "
+            f"{_n(r.residuos[2], 6)} kN·m",
+        ),
+    ]
+    if r.centro_pressao is not None:
+        linhas.append(
+            (
+                "Centro da pressão",
+                f"x = {_n(r.centro_pressao[0], 1)} mm; y = {_n(r.centro_pressao[1], 1)} mm",
+            )
+        )
+    pico = pressao_maxima(r)
+    if pico is not None:
+        linhas.append(
+            (
+                "Pressão máxima no concreto",
+                f"{_n(pico[0], 2)} MPa em ({_n(pico[1][0], 0)}; {_n(pico[1][1], 0)}) mm "
+                f"(σ_c,Rd = {_n(r.sigma_c_rd, 2)} MPa)",
+            )
+        )
+    neutra = linha_neutra(r)
+    if neutra is not None:
+        (xa, ya), (xb, yb) = neutra
+        linhas.append(
+            (
+                "Linha neutra",
+                f"de ({_n(xa, 0)}; {_n(ya, 0)}) a ({_n(xb, 0)}; {_n(yb, 0)}) mm",
+            )
+        )
+    return linhas
+
+
+def detalhe_da_ruptura_da_borda(r: ResultadoBase) -> tuple[float, float, dict[str, Any]] | None:
+    """(V_Sd, φ·V_cbg, medidas) da ruptura da borda desta base, para o desenho; None sem ela."""
+    if not any(v.nome == LINHA_RUPTURA_DA_BORDA for v in r.verificacoes):
+        return None
+    e = r.entrada
+    modo = CORTANTE_ARRUELAS if e.cortante == CORTANTE_ARRUELAS else CORTANTE_DIRETOS
+    valor = ruptura_da_borda_por_cortante(
+        replace(e, cortante=modo), r.geometria, r.linha, e.v_sd_kN * 1e3
+    )
+    return None if valor is None else (valor[0], valor[1], valor[3])
+
+
+def detalhe_da_frente_da_placa(r: ResultadoBase) -> tuple[float, float, dict[str, Any]] | None:
+    """(V_Sd, φ·V_cb,sl, medidas) do concreto à frente da placa de cisalhamento, para o desenho."""
+    if not any(v.nome == LINHA_FRENTE_DA_PLACA for v in r.verificacoes):
+        return None
+    e = r.entrada
+    valor = ruptura_a_frente_da_placa_de_cisalhamento(e, r.geometria, r.linha, e.v_sd_kN * 1e3)
+    return None if valor is None else (valor[0], valor[1], valor[3])
+
+
 def combinacoes_criticas(r: ResultadoBase) -> list[tuple[ResultadoDoCaso, list[str]]]:
     """As combinações que importam, cada uma com os critérios que a fazem crítica: máxima
     compressão, máxima tração, maiores |M_Sd|, |M_Sd,y| e V_Sd, maior aproveitamento e a que
@@ -5320,6 +6259,52 @@ def nota_do_equilibrio(r: ResultadoBase) -> str:
             + "."
         )
     return texto
+
+
+#: As tabelas do memorial que conferem o equilíbrio (o trecho as põe antes das verificações).
+GRUPO_DA_CONFERENCIA = "conferencia"
+
+
+def tabelas_de_conferencia(r: ResultadoBase) -> list[dict[str, Any]]:
+    """As tabelas para conferir à mão: os esforços em cada chumbador e o equilíbrio da base."""
+    onde = f" na combinação que governa ({r.combinacao_governante})" if r.envoltoria else ""
+    tabelas: list[dict[str, Any]] = []
+    if r.equilibrio_valido:
+        tabelas.append(
+            {
+                "grupo": GRUPO_DA_CONFERENCIA,
+                "legenda": f"Equilíbrio da base{onde}: momentos positivos comprimem x e y positivos",
+                "cabecalhos": ["Grandeza", "Valor"],
+                "linhas": [list(par) for par in quadro_do_equilibrio(r)],
+                "larguras": [3000, 6360],
+                "fonte": 8,
+            }
+        )
+    chumbadores = linhas_dos_chumbadores(r)
+    if any(c["Tração (kN)"] or c["Cortante (kN)"] for c in chumbadores) and r.equilibrio_valido:
+        tabelas.append(
+            {
+                "grupo": GRUPO_DA_CONFERENCIA,
+                "legenda": (
+                    f"Esforços em cada chumbador{onde} (a numeração do desenho); as razões pela "
+                    "resistência do aço da ACI 318-19 (17.6.1 e 17.7.1, com o 0,80 do graute)"
+                ),
+                "cabecalhos": [
+                    "Chumbador", "x (mm)", "y (mm)", "Tração (kN)", "Cortante (kN)",
+                    "F_t/φN_sa", "V/φV_sa",
+                ],
+                "linhas": [
+                    [
+                        str(c["Chumbador"]), _n(c["x (mm)"], 0), _n(c["y (mm)"], 0),
+                        _n(c["Tração (kN)"], 2), _n(c["Cortante (kN)"], 2),
+                        f"{100 * c['Tração / φN_sa']:.0f} %", f"{100 * c['Cortante / φV_sa']:.0f} %",
+                    ]
+                    for c in chumbadores
+                ],
+                "fonte": 8,
+            }
+        )  # fmt: skip
+    return tabelas
 
 
 def _tabelas_das_combinacoes(r: ResultadoBase, *, completa: bool = False) -> list[dict[str, Any]]:
@@ -5422,6 +6407,10 @@ def entrada_de_dicionario(dados: Mapping[str, Any]) -> EntradaBase:
     valores = {k: v for k, v in dados.items() if k in conhecidos}
     if "casos" in valores:
         valores["casos"] = tuple(caso_de_dicionario(c) for c in valores["casos"] or ())
+    if "dispensas" in valores:  # o JSON do registro guarda listas
+        valores["dispensas"] = tuple(
+            (str(par[0]), str(par[1])) for par in valores["dispensas"] or () if len(par) == 2
+        )
     return EntradaBase(**valores)
 
 
@@ -5448,6 +6437,8 @@ def registro_base(
         "categoria_da_ancoragem": e.categoria_aci or None,
         "aco_ductil": e.aco_ductil,
         "armadura_suplementar": e.armadura_suplementar,
+        "concreto_nao_fissurado": e.concreto_nao_fissurado or None,
+        "armadura_de_borda": e.armadura_de_borda or None,
         "Vx_kN": e.vx_kN,
         "Vy_kN": e.vy_kN,
         "Mz_kNm": e.mz_kNm,
@@ -5533,11 +6524,10 @@ def registro_base(
             "detalhamento": [list(par) for par in r.detalhamento],
             "simbolos": [list(par) for par in simbolos_usados(r)],
             **({"combinacoes": linhas_das_combinacoes(r)} if r.envoltoria else {}),
-            **(
-                {"tabelas_memorial": _tabelas_das_combinacoes(r, completa=combinacoes_completas)}
-                if r.envoltoria
-                else {}
-            ),
+            "tabelas_memorial": (
+                _tabelas_das_combinacoes(r, completa=combinacoes_completas) if r.envoltoria else []
+            )
+            + tabelas_de_conferencia(r),
         },
         metodo=(
             f"Base de pilar de perfil {'U' if r.geometria.e_u else 'I ou H'} com placa retangular, chumbadores e argamassa "
@@ -5624,9 +6614,52 @@ def registro_base(
                 )
                 + "; só eles resistem (o atrito não se soma). Aço pela ACI 318-19 17.7.1 (0,80 "
                 "pela argamassa de assentamento), ruptura da borda (17.7.2), pryout (17.7.3) "
-                "e interação 17.8. Graute excepcionalmente espesso pode exigir cálculo adicional."
+                "e interação 17.8. Com o graute mais grosso que o padrão da Tabela 18, a flexão "
+                "do chumbador entre o concreto e a placa é verificada à parte (o braço da EN "
+                "1992-4:2018, 6.2.2.3, e a seção pela NBR 8800, 5.4.2.2)."
             ]
             if e.cortante in CORTANTE_PELOS_CHUMBADORES
+            else []
+        )
+        + (
+            [
+                "Placa de cisalhamento pela ACI 318-19, 17.11: esmagamento do concreto com "
+                "φ = 0,65 na área de contato da 17.11.2.1.1 (a faixa de 2·t_pv junto da superfície, "
+                "na placa sem enrijecedor), ruptura do concreto à frente dela (17.11.3) e o "
+                "binário da reação com a cortante na tração dos chumbadores (17.11.1.1.9); a "
+                "NBR 8800 (6.7.2.4) fica ao lado, para comparação, e dimensiona a solda e a "
+                "espessura da placa de cisalhamento."
+            ]
+            if e.cortante == CORTANTE_PLACA
+            else []
+        )
+        + [
+            "Placa de base rígida: a pressão no concreto e as forças nos chumbadores supõem a "
+            "placa rígida (o método da 6.7); nos chumbadores externos tracionados, a espessura "
+            "mínima contra o efeito alavanca (6.3.5) confere essa hipótese."
+        ]
+        + (
+            [
+                "Concreto sem fissuras em serviço, pela análise do elemento de concreto (ACI "
+                "318-19 17.6.2.5.1, 17.6.3.3 e 17.7.2.5.1)."
+            ]
+            if e.concreto_nao_fissurado
+            else []
+        )
+        + (
+            [
+                "Barra de borda de Ø 12,5 mm ou maior entre os chumbadores e a borda do bloco "
+                "(ACI 318-19, Tabela 17.7.2.5.1)."
+            ]
+            if e.armadura_de_borda and not e.concreto_nao_fissurado
+            else []
+        )
+        + (
+            [
+                "Disposições dispensadas pelo responsável técnico (a justificativa está em cada "
+                "verificação): " + "; ".join(v.nome for v in r.verificacoes if dispensada(v)) + "."
+            ]
+            if any(dispensada(v) for v in r.verificacoes)
             else []
         )
         + (
@@ -5663,6 +6696,15 @@ def registro_base(
             if e.cortante in CORTANTE_PELOS_CHUMBADORES
             else []
         )
+        + (
+            [
+                "ACI 318-19, 17.11 (placa de cisalhamento: esmagamento, ruptura do concreto e "
+                "condições do método); ABNT NBR 8800:2025, 6.7.2.4 (comparação, solda e espessura)."
+            ]
+            if e.cortante == CORTANTE_PLACA
+            else []
+        )
+        + ["ABNT NBR 8800:2025, 6.3.5 (efeito alavanca: espessura da placa rígida)."]
         + (
             ["ABNT NBR 6118:2014, 8.2.8 (módulo de elasticidade do concreto, método elástico)."]
             if e.distribuicao == DISTRIBUICAO_ELASTICA

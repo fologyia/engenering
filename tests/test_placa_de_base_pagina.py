@@ -213,7 +213,8 @@ def test_tipo_2_tem_o_a1_da_direcao_lx_da_nota_f(banco_isolado):
     assert t.number_input(key="pb_a1_x").value == 50.0  # o da Tabela 18 para Ø 1"
     t.number_input(key="pb_a1_x").set_value(10.0).run()
     assert not t.exception
-    placa = t.table[0].value.loc["Placa"].iloc[0]
+    detalhamento = next(tab.value for tab in t.table if "Placa" in tab.value.index)
+    placa = detalhamento.loc["Placa"].iloc[0]
     assert placa.startswith("395 × ")  # ℓx = d + 4·a₁ = 355 + 40
     t.radio(key="pb_tipo").set_value(bp.TIPO_1).run()
     assert not [w for w in t.number_input if w.key == "pb_a1_x"]  # só o tipo 2 tem
@@ -260,7 +261,8 @@ def test_outro_diametro_digitado_e_volta_para_a_tabela_18(banco_isolado):
     t.number_input(key="pb_db_livre").set_value(30.0).run()
     t.number_input(key="pb_passo").set_value(3.0).run()
     assert not t.exception
-    chumbadores = t.table[0].value.loc["Chumbadores"].iloc[0]
+    detalhamento = next(tab.value for tab in t.table if "Chumbadores" in tab.value.index)
+    chumbadores = detalhamento.loc["Chumbadores"].iloc[0]
     assert "Ø 30 mm" in chumbadores and "passo 3,00 mm" in chumbadores
     assert any("Chumbador fora da Tabela 18" in c.value for c in t.caption)
     t.radio(key="pb_modo_ch").set_value("tabela").run()
@@ -334,3 +336,61 @@ def test_distribuicao_elastica_e_chumbadores_direto_no_furo(banco_isolado):
         if str(getattr(e, "key", "") or "").startswith("pb_") and not _ajuda(e)
     ]
     assert not faltando, faltando
+
+
+# ------------------------------------------- rodada de 01/12/2026: conferência, dispensas, ACI 17.11
+def test_conferir_as_contas_mostra_o_equilibrio_e_cada_chumbador(banco_isolado):
+    t = abrir(pb_n_sd=-60.0, pb_m_sd=15.0, pb_v_sd=20.0, pb_cortante=bp.CORTANTE_ARRUELAS)
+    equilibrio = next(tab.value for tab in t.table if "Equilíbrio: C − ΣT − N" in tab.value.index)
+    assert "0,000000 kN" in equilibrio.loc["Equilíbrio: C − ΣT − N"].iloc[0]
+    chumbadores = next(d.value for d in t.dataframe if "Tração / φN_sa" in d.value.columns)
+    assert list(chumbadores["Chumbador"]) == [1, 2, 3, 4]
+    assert chumbadores["Tração (kN)"].sum() > 0 and chumbadores["Cortante (kN)"].sum() > 0
+    imagens = len(t.get("image"))
+    t.toggle(key="pb_figuras_conferencia").set_value(True).run()
+    assert not t.exception
+    assert len(t.get("image")) > imagens  # as figuras das contas, as mesmas do memorial
+
+
+def test_dispensa_com_justificativa_vira_ressalva_e_vai_no_memorial(banco_isolado):
+    # f_ck = 20 MPa < 25 MPa da Tabela 18 para o Ø 1" (nota b): uma regra de detalhamento
+    t = abrir(pb_fck=20.0)
+    nome = "Concreto: f_ck ≥ f_ck,mín"
+    chave = next(
+        w.key for w in t.toggle if str(w.key).startswith("pb_disp_on_") and nome in w.label
+    )
+    assert _metricas(t)["Status"] == "NÃO OK"
+    t.toggle(key=chave).set_value(True).run()
+    sufixo = chave.removeprefix("pb_disp_on_")
+    # sem justificativa a dispensa não vale
+    assert _metricas(t)["Status"] == "NÃO OK"
+    t.text_area(key=f"pb_disp_txt_{sufixo}").set_value(
+        "Bloco existente ensaiado: f_ck 24 MPa"
+    ).run()
+    assert not t.exception
+    assert _metricas(t)["Status"] == bp.APROVADO_COM_DISPENSA
+    assert any("Dispensadas pelo responsável técnico" in i.value for i in t.info)
+
+
+def test_opcoes_de_fissuracao_e_ductilidade_pelo_aco(banco_isolado):
+    t = abrir(pb_aco_ch="ISO 898-1 classe 8.8")
+    ductil = next(w for w in t.selectbox if w.label == "Ductilidade da barra")
+    assert ductil.value is False  # 8.8: alongamento 12 % < 14 %
+    t = abrir(pb_ancoragem=bp.ANCORAGEM_QUIMICO)
+    ductil = next(w for w in t.selectbox if w.label == "Ductilidade da barra")
+    assert ductil.value is True  # A36 é dúctil, qualquer que seja o tipo de chumbador
+    t.checkbox(key="pb_nao_fissurado").check().run()
+    t.checkbox(key="pb_armadura_borda").check().run()
+    assert not t.exception
+
+
+def test_placa_flexivel_sob_demanda(banco_isolado):
+    t = abrir(pb_n_sd=-30.0, pb_m_sd=30.0)
+    assert "Maior tração num chumbador (kN)" not in _metricas(t)  # desligada: não calcula
+    t.toggle(key="pb_placa_flexivel").set_value(True).run()
+    assert not t.exception
+    metricas = _metricas(t)
+    assert "Maior tração num chumbador (kN)" in metricas and "Pressão máxima (MPa)" in metricas
+    assert any(
+        "Placa rígida (norma)" in d.value.columns for d in t.dataframe
+    )  # a comparação lado a lado

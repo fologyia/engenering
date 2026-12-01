@@ -41,6 +41,8 @@ from core import equacao_word as eq
 
 LARGURA_UTIL_MM = 160.0  # A4 em retrato, margens de 30 mm (esquerda) e 20 mm (direita)
 LARGURA_FIGURA_MM = 150.0
+#: As tabelas prontas de conferência do equilíbrio (core.base_de_pilar.GRUPO_DA_CONFERENCIA).
+GRUPO_DA_CONFERENCIA = "conferencia"
 FUNDO_CABECALHO = "E7E6E6"  # cinza claro neutro, legível em preto e branco
 #: A situação por extenso, para o texto ("— atende (56 %)").
 SITUACAO_TEXTO = {
@@ -469,7 +471,9 @@ def escrever_registro(
         prontas = [
             tab
             for tab in _lista(resultados.get("tabelas_memorial"))
-            if isinstance(tab, Mapping) and tab.get("cabecalhos")
+            if isinstance(tab, Mapping)
+            and tab.get("cabecalhos")
+            and tab.get("grupo") != GRUPO_DA_CONFERENCIA
         ]
         if "R_N (kN)" in cabecalhos and prontas:
             # placa de base: a envoltória com as combinações críticas (e, se pedido, o Anexo A
@@ -552,6 +556,24 @@ def escrever_registro(
             t.paragrafo("", rotulo="Equações do método:").paragraph_format.keep_with_next = True
             for texto in gerais:
                 t.equacao(texto)
+
+    # 6b. conferência do equilíbrio (placa de base: o equilíbrio e os esforços em cada chumbador)
+    conferencia = [
+        tab
+        for tab in _lista(resultados.get("tabelas_memorial"))
+        if isinstance(tab, Mapping)
+        and tab.get("cabecalhos")
+        and tab.get("grupo") == GRUPO_DA_CONFERENCIA
+    ]
+    if conferencia:
+        t.titulo("Equilíbrio e esforços nos chumbadores", nivel + 1)
+        for tab in conferencia:
+            t.tabela(
+                [str(k) for k in tab["cabecalhos"]],
+                [[texto_de_memorial(str(x)) for x in linha] for linha in _lista(tab.get("linhas"))],
+                legenda=texto_de_memorial(str(tab.get("legenda") or "Conferência")),
+                fonte=float(tab.get("fonte") or 8),
+            )
 
     # 7. verificações, por grupo
     if linhas:

@@ -278,7 +278,9 @@ def test_torcao_pura_no_aco_e_flexao_de_cada_chumbador():
         vi / 1000
     )
     assert not any(v.nome == bp.LINHA_FLEXAO_NA_ARGAMASSA for v in r.verificacoes)
-    assert linha(r, "Torção na transferência ao concreto").status == "ALERTA"
+    # a torção vai em conta (cada chumbador e a borda), não num alerta genérico
+    assert not any(v.nome == "Torção na transferência ao concreto" for v in r.verificacoes)
+    assert r.cortantes_nos_chumbadores == pytest.approx((vi,) * len(r.geometria.posicoes))
 
 
 @pytest.mark.parametrize("lado", [-1, 1])
@@ -334,7 +336,10 @@ def test_t11_excentricidade_da_fila_ativa_no_modelo_de_borda():
     r = bp.calcular(e)
     borda = linha(r, bp.LINHA_RUPTURA_DA_BORDA)
     assert "e′_V = 0 mm" in borda.formula
-    assert linha(r, "Equilíbrio do cortante nos chumbadores").status == "ALERTA"
+    # dois chumbadores no eixo y, V_x no centro: a placa encosta nos dois, 4 kN cada
+    engate = linha(r, "Cortante: engate dos chumbadores com a torção")
+    assert engate.status == "INFO"
+    assert r.cortantes_nos_chumbadores == pytest.approx((4e3, 4e3))
 
 
 def test_memorial_traz_a_envoltoria_e_o_anexo_a_so_quando_pedido():
@@ -345,9 +350,12 @@ def test_memorial_traz_a_envoltoria_e_o_anexo_a_so_quando_pedido():
     resultado = bp.calcular(replace(PADRAO, casos=casos))
     from core.memorial_verificacoes import tabelas_do_registro
 
-    # sem o anexo: só a envoltória, com a nota única do equilíbrio (sem a tabela de resíduos)
+    # sem o anexo: só a envoltória, com a nota única do equilíbrio (sem a tabela de resíduos), e
+    # depois as duas de conferência (o equilíbrio e os esforços em cada chumbador)
     tabelas = tabelas_do_registro(bp.registro_base(resultado))
-    assert len(tabelas) == 1
+    assert len(tabelas) == 3
+    assert tabelas[1]["legenda"].startswith("Equilíbrio da base na combinação que governa")
+    assert tabelas[2]["legenda"].startswith("Esforços em cada chumbador")
     envoltoria = tabelas[0]
     assert envoltoria["legenda"].startswith("Envoltória")
     assert "Equilíbrio estático verificado em 2 de 2 combinações" in envoltoria["legenda"]

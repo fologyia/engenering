@@ -250,8 +250,14 @@ def test_furo_da_placa_e_d_b_mais_8_mm():
 
 def test_placa_de_cisalhamento():
     r = bp.calcular(replace(PADRAO, n_sd_kN=-80, v_sd_kN=40, cortante=bp.CORTANTE_PLACA))
-    v_rd = 1.7 * 25.0 / 1.4 * (150 - 60) * 150  # σ_c,Rd com A₂/A₁ = 4: 1,7·f_ck/γ_c
-    assert r.v_rd == pytest.approx(v_rd)
+    # ACI 318-19 17.11.2: 0,65 × 1,7·f′c na faixa de 2·t_pv = 38 mm (placa sem enrijecedor),
+    # ψ_brg,sl = 1 + P_u/(n·N_sa) com a tração de 80 kN nos 4 chumbadores (N_sa = A_se·f_uta)
+    a_se = bp.ROSCAS['1"'].area_resistente
+    psi = 1 - 80e3 / (4 * a_se * 400)
+    assert r.v_rd == pytest.approx(0.65 * 1.7 * 25.0 * 150 * 38 * psi)
+    # a NBR 8800 6.7.2.4 fica ao lado, para comparar: σ_c,Rd com A₂/A₁ = 4 em toda a parte enterrada
+    nbr = _linha(r, "Cortante: placa de cisalhamento pela NBR 8800")
+    assert nbr.status == "INFO" and "409,8 kN" in nbr.formula
     t_min = math.sqrt(2 * 40e3 * (150 + 60) / (150 * 250 / 1.10))
     assert _linha(r, "Placa de cisalhamento: espessura").solicitante == pytest.approx(t_min)
     assert _linha(r, "Placa de cisalhamento não mais espessa").status == "OK"

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import replace
 
 import pytest
@@ -98,7 +99,10 @@ def test_cortante_divergente_e_equilibrio_parcial_ficam_explicitos():
     r = bp.calcular(replace(U6, vx_kN=3.0, vy_kN=4.0, v_sd_kN=7.0))
     linhas = _nomes(r)
     assert linhas["Resultante de cortante divergente"].status == "ALERTA"
-    assert linhas["Equilíbrio do cortante nos chumbadores"].status == "ALERTA"
+    # um chumbador só engataria fora do centro: a placa gira até encostar os dois, e a conta
+    # (não um alerta) mostra a cortante de cada um e os resíduos do equilíbrio
+    engate = linhas["Cortante: engate dos chumbadores com a torção"]
+    assert engate.status == "INFO" and "Resíduos" in engate.formula
     assert "5,0000" in linhas["Componentes simultâneas do cortante"].formula
 
 
@@ -109,10 +113,24 @@ def test_u_espelhado_identifica_eixos_internos():
 
 
 def test_graute_aplica_reducao_sem_flexao_separada():
-    r = bp.calcular(replace(U6, cortante=bp.CORTANTE_ARRUELAS))
+    # graute do padrão da Tabela 18 (40 mm no Ø 3/4"): só o 0,80 da ACI 318-19 17.7.1.2.1
+    r = bp.calcular(replace(U6, cortante=bp.CORTANTE_ARRUELAS, e_n_mm=0.0))
     linhas = _nomes(r)
     assert bp.LINHA_FLEXAO_NA_ARGAMASSA not in linhas
     assert "0,80" in linhas["Chumbador: aço à cortante (ACI 318-19)"].formula
+
+
+def test_graute_mais_grosso_que_a_tabela_verifica_a_flexao_do_chumbador():
+    # e_n = 50 mm > 40 mm da Tabela 18: a flexão entra, com o topo preso pela arruela soldada
+    r = bp.calcular(replace(U6, cortante=bp.CORTANTE_ARRUELAS))
+    flexao = _nomes(r)[bp.LINHA_FLEXAO_NA_ARGAMASSA]
+    assert "α_M = 2" in flexao.formula and "mais grosso que o padrão de 40 mm" in flexao.formula
+    v_i = 4.65e3 / 2
+    braco = 0.5 * 19 + 50 + 12.7 + r.geometria.t_arruela / 2
+    a_se = bp.area_resistente(U6, r.linha)
+    d_s = math.sqrt(4 * a_se / math.pi)
+    sigma_b = v_i * braco / 2 / (1.5 * math.pi * d_s**3 / 32)
+    assert flexao.solicitante == pytest.approx(sigma_b + max(r.forcas_nos_chumbadores) / a_se)
 
 
 def test_tracao_sem_contato_equilibra_forcas_e_momentos():

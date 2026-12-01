@@ -314,13 +314,22 @@ def test_ruptura_a_frente_da_placa_de_cisalhamento():
     r = bp.calcular(e)
     linha = _linha(r, bp.LINHA_FRENTE_DA_PLACA)
     c1 = 450 - 19 / 2
-    h_sl = 150 - 60
+    # ACI 318-19 17.11.2.1.1 b: na placa sem enrijecedor, a área de contato é a faixa de 2·t_sl
+    # junto da superfície; h_ef,sl vai até o fundo dela (17.11.3.1.1), não até o fundo da placa
+    h_ef_sl = min(2 * 19, 150 - 60)
     largura = 2 * min(75 + 1.5 * c1, 450)
-    a_vc = largura * min(h_sl + 1.5 * c1, 800) - 150 * h_sl
+    a_vc = largura * min(h_ef_sl + 1.5 * c1, 800) - 150 * h_ef_sl
     psi_ed = 0.7 + 0.3 * (450 - 75) / (1.5 * c1)
-    esperado = 0.70 * a_vc / (4.5 * c1**2) * psi_ed * 3.7 * 5 * c1**1.5
+    esperado = 0.65 * a_vc / (4.5 * c1**2) * psi_ed * 3.7 * 5 * c1**1.5  # φ = 0,65 (17.11.1.1.6)
     assert linha.resistente == pytest.approx(esperado / 1e3)
-    assert "a confirmar" in linha.referencia
+    assert linha.referencia == "ACI 318-19 17.11.3 e 17.11.1.1.6"
+
+
+def test_ruptura_a_frente_da_placa_de_cisalhamento_mesmo_sem_a_ancoragem_verificada():
+    # a Tabela 18 dimensiona o bloco para os chumbadores, não para a placa de cisalhamento
+    r = bp.calcular(replace(PADRAO, cortante=bp.CORTANTE_PLACA, v_sd_kN=60.0))
+    assert not bp.ancoragem_verificada(r.entrada)
+    assert _linha(r, bp.LINHA_FRENTE_DA_PLACA).status == "NÃO OK"  # o bloco mínimo, estreito
 
 
 def test_cortante_no_concreto_so_com_a_ancoragem_verificada():

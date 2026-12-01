@@ -212,6 +212,9 @@ def test_figuras_de_apoio_da_placa():
         "Concreto: pressão de contato σ_c,Sd ≤ σ_c,Rd",
         "Placa de base: espessura t_p ≥ t_p,min",
         bp.LINHA_DO_CONE,
+        # a superfície de ruptura da borda pela cortante e a interação da 17.8
+        bp.LINHA_RUPTURA_DA_BORDA,
+        bp.LINHA_INTERACAO,
     }
     titulos = [f.titulo for lista in figuras.values() for f in lista]
     assert any("C08-ELU" in t for t in titulos) and any("C16-ELU" in t for t in titulos)

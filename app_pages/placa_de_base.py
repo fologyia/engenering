@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import math
 
 import pandas as pd
@@ -18,8 +19,10 @@ from components.verification_table import mostrar_verificacoes_por_status, texto
 from core import base_de_pilar as bp
 from core import load_combinations as comb
 from core import placa_base_pilares as pbp
+from core import placa_flexivel as pflex
 from core import soldas as sd
 from core.desenho_placa_base import figura_da_base
+from core.desenho_placa_base_contas import figura_da_placa_flexivel, figuras_das_contas
 from core.project_store import CAMPO_GRAVACAO, obter_projeto_ativo
 from core.verificacao import csv_verificacoes
 
@@ -69,6 +72,25 @@ def _sessao(chave: str, valor: object) -> None:
 
 def _n(valor: float, casas: int = 1) -> str:
     return f"{valor:.{casas}f}".replace(".", ",")
+
+
+#: As dispensas do responsável técnico: a chave curta de cada linha → o nome dela (os campos
+#: vêm depois do resultado, e a entrada os lê na volta seguinte).
+MAPA_DISPENSAS = "pb_dispensas_mapa"
+
+
+def _chave_da_dispensa(nome: str) -> str:
+    return hashlib.sha1(nome.encode("utf-8")).hexdigest()[:10]
+
+
+def _dispensas_marcadas() -> tuple[tuple[str, str], ...]:
+    """(nome da linha, justificativa) das dispensas marcadas e com texto."""
+    saida = []
+    for chave, nome in (st.session_state.get(MAPA_DISPENSAS) or {}).items():
+        texto = str(st.session_state.get(f"pb_disp_txt_{chave}") or "").strip()
+        if st.session_state.get(f"pb_disp_on_{chave}") and texto:
+            saida.append((nome, texto))
+    return tuple(saida)
 
 
 MODOS = {"tabela": "Da Tabela 18", "formula": "Por fórmula (fora da Tabela 18)"}
@@ -613,18 +635,33 @@ with st.container(border=True), secao_protegida("2. Tipo de chumbador"):
             persist_state="session",
             help=AJUDA["n_rd_fabricante"],
         )
+    # ACI 318-19, 2.3: a ductilidade é do aço (o catálogo), não do tipo de instalação
     ductil = st.selectbox(
         "Ductilidade da barra",
         [False, True],
-        index=1
-        if ancoragem in bp.CONCRETADOS and bp.ACOS_CHUMBADOR[aco_chumbador].equivalente_a36
-        else 0,
+        index=1 if bp.ductilidade_do_catalogo(aco_chumbador) else 0,
         format_func=lambda v: "Dúctil comprovada" if v else "Frágil ou não comprovada",
-        help="A comprovação de ductilidade deve corresponder à barra utilizada.",
+        help=AJUDA["ductil"],
+    )
+    st.caption(
+        f":material/info: {aco_chumbador}: "
+        + (bp.ACOS_CHUMBADOR[aco_chumbador].fonte_da_ductilidade or "sem dados de ductilidade")
+        + "."
     )
     suplementar = st.checkbox(
         "Armadura suplementar qualificada para a ruptura do concreto",
         help="Aplica a condição de armadura suplementar da tabela 17.5.3(b) da ACI.",
+    )
+    colunas_c = st.columns(2)
+    nao_fissurado = colunas_c[0].checkbox(
+        "Concreto sem fissuras em serviço (pela análise do bloco)",
+        key="pb_nao_fissurado",
+        help=AJUDA["nao_fissurado"],
+    )
+    armadura_de_borda = colunas_c[1].checkbox(
+        "Barra de borda de Ø 12,5 mm ou maior entre os chumbadores e a borda",
+        key="pb_armadura_borda",
+        help=AJUDA["armadura_de_borda"],
     )
     esp_ponta = 0.0
     if chapa_na_ponta:
@@ -1186,6 +1223,9 @@ entrada = bp.EntradaBase(
     folga_servico_mm=limite_folga,
     aco_ductil=ductil,
     armadura_suplementar=suplementar,
+    concreto_nao_fissurado=bool(nao_fissurado),
+    armadura_de_borda=bool(armadura_de_borda),
+    dispensas=_dispensas_marcadas(),
     chapa_ponta_esp_mm=esp_ponta,
     perfil=perfil,
     tipo=tipo,
@@ -1274,9 +1314,19 @@ if governante is not None:
     st.markdown(f"**Governa:** {texto_markdown(governante.nome)}", help=AJUDA["res_governa"])
 if resultado.avisos:
     st.warning("\n\n".join(resultado.avisos), icon=":material/warning:")
-pendencias = [v.nome for v in resultado.verificacoes if v.status == "ALERTA"]
+pendencias = [
+    v.nome for v in resultado.verificacoes if v.status == "ALERTA" and not bp.dispensada(v)
+]
 if pendencias:
     st.info("Pendências de verificação: " + ", ".join(pendencias) + ".")
+dispensadas = [v.nome for v in resultado.verificacoes if bp.dispensada(v)]
+if dispensadas:
+    st.info(
+        "Dispensadas pelo responsável técnico (a justificativa vai no memorial): "
+        + "; ".join(texto_markdown(nome) for nome in dispensadas)
+        + ".",
+        icon=":material/assignment_turned_in:",
+    )
 reprovadas = [v.nome for v in resultado.verificacoes if v.status == "NÃO OK"]
 if reprovadas:
     st.error(
@@ -1338,17 +1388,32 @@ if resultado.envoltoria:
             ":material/info: Em cada verificação abaixo vale a combinação mais desfavorável: o nome "
             "dela vem entre colchetes no começo da fórmula."
         )
+# a combinação desenhada vale também para a conferência e a placa flexível, logo abaixo (definida
+# antes da seção, para elas não dependerem de o desenho ter saído)
+resultado_desenho = resultado
 with secao_protegida("Desenho da base"):
     st.subheader("A base", help=AJUDA["res_figura"])
-    resultado_desenho = resultado
     if resultado.envoltoria:
         nomes_casos = [item.caso.nome for item in resultado.casos]
         if st.session_state.get("pb_caso_desenho") not in nomes_casos:
             st.session_state["pb_caso_desenho"] = resultado.combinacao_governante
+        # por que cada combinação importa: a que governa cada verificação, máxima tração, …
+        motivos = {
+            item.caso.nome: criterios for item, criterios in bp.combinacoes_criticas(resultado)
+        }
+
+        def _rotulo_da_combinacao(nome: str) -> str:
+            criterios = motivos.get(nome) or []
+            if not criterios:
+                return nome
+            resto = f" e mais {len(criterios) - 2}" if len(criterios) > 2 else ""
+            return f"{nome} — {'; '.join(criterios[:2])}{resto}"
+
         nome_desenho = st.selectbox(
             "Combinação desenhada",
             nomes_casos,
             key="pb_caso_desenho",
+            format_func=_rotulo_da_combinacao,
             help=AJUDA["caso_desenho"],
         )
         resultado_desenho = next(
@@ -1356,6 +1421,96 @@ with secao_protegida("Desenho da base"):
         )
     desenho = figura_da_base(resultado_desenho)
     mostrar_figura(desenho)
+with st.container(border=True), secao_protegida("Conferir as contas"):
+    st.subheader("Conferir as contas", help=AJUDA["sec_conferir"])
+    if not resultado_desenho.equilibrio_valido:
+        st.warning(
+            "Sem equilíbrio nesta combinação: a pressão e as forças nos chumbadores não existem.",
+            icon=":material/warning:",
+        )
+    else:
+        st.markdown("**Equilíbrio da base**", help=AJUDA["res_equilibrio"])
+        st.table(
+            pd.DataFrame(
+                bp.quadro_do_equilibrio(resultado_desenho), columns=["Grandeza", "Valor"]
+            ).set_index("Grandeza")
+        )
+        st.markdown("**Esforços em cada chumbador**", help=AJUDA["res_chumbadores"])
+        linhas_ch = bp.linhas_dos_chumbadores(resultado_desenho)
+        if any(c["Tração (kN)"] or c["Cortante (kN)"] for c in linhas_ch):
+            st.dataframe(
+                pd.DataFrame(linhas_ch),
+                hide_index=True,
+                width="stretch",
+                column_config={
+                    "Tração / φN_sa": st.column_config.NumberColumn(format="percent"),
+                    "Cortante / φV_sa": st.column_config.NumberColumn(format="percent"),
+                },
+            )
+        else:
+            st.caption(
+                "Nesta combinação os chumbadores não levam tração nem cortante (a compressão vai "
+                "ao concreto e a cortante, ao atrito ou à placa de cisalhamento)."
+            )
+    if st.toggle(
+        "Mostrar as figuras de conferência das contas",
+        key="pb_figuras_conferencia",
+        persist_state="session",
+        help=AJUDA["mostrar_figuras"],
+    ):
+        figuras_conferencia = figuras_das_contas(resultado)
+        if not figuras_conferencia:
+            st.caption("Nenhuma figura de conferência para esta base.")
+        for lista in figuras_conferencia.values():
+            for figura in lista:
+                mostrar_figura(figura)
+with st.container(border=True), secao_protegida("Placa flexível (comparação)"):
+    st.subheader("Placa flexível (comparação)", help=AJUDA["sec_flexivel"])
+    if st.toggle(
+        "Calcular a placa flexível por elementos finitos",
+        key="pb_placa_flexivel",
+        persist_state="session",
+        help=AJUDA["calcular_flexivel"],
+    ):
+        if not resultado_desenho.equilibrio_valido:
+            st.caption("Sem equilíbrio nesta combinação: não há o que comparar.")
+        else:
+            flex = pflex.placa_flexivel(resultado_desenho)
+            colunas_f = st.columns(3)
+            colunas_f[0].metric(
+                "Pressão máxima (MPa)",
+                _n(flex.pressao_maxima, 2),
+                help=AJUDA["res_flexivel_pressao"],
+            )
+            fy_d_placa = bp.ACOS[entrada.aco_placa][0] / sd.coeficientes(entrada.combinacao).a1
+            colunas_f[1].metric(
+                "Tensão máxima na placa (MPa)",
+                _n(flex.tensao_maxima_na_placa, 0),
+                help=AJUDA["res_flexivel_tensao"],
+            )
+            colunas_f[1].caption(f"f_y/γ_a1 = {_n(fy_d_placa, 0)} MPa (elástica, sem plastificar)")
+            colunas_f[2].metric(
+                "Maior tração num chumbador (kN)",
+                _n(max(flex.forcas_nos_chumbadores) / 1e3, 1),
+                help=AJUDA["res_flexivel_chumbador"],
+            )
+            colunas_f[2].caption(
+                f"placa rígida da norma: {_n(max(resultado_desenho.forcas_nos_chumbadores) / 1e3, 1)} kN"
+            )
+            st.dataframe(
+                pd.DataFrame(pflex.comparacao_com_a_rigida(resultado_desenho, flex)),
+                hide_index=True,
+                width="stretch",
+            )
+            mostrar_figura(figura_da_placa_flexivel(resultado_desenho, flex))
+            st.caption(
+                f":material/info: Molas: concreto {_n(flex.rigidez_do_concreto, 1)} N/mm³ "
+                f"(E_cs/(1,275·√(ℓx·ℓy))), chumbador {_n(flex.rigidez_do_chumbador / 1e3, 0)} kN/mm "
+                f"(E·A_se/L_b, L_b = {_n(flex.comprimento_de_alongamento, 0)} mm), EN 1993-1-8; "
+                f"{flex.elementos} elementos, {flex.iteracoes} iterações do contato"
+                + ("" if flex.convergiu else " — o contato não estabilizou, veja com cuidado")
+                + "."
+            )
 st.subheader("Detalhamento adotado", help=AJUDA["res_adotado"])
 st.table(pd.DataFrame(resultado.detalhamento, columns=["Item", "Valor"]).set_index("Item"))
 st.caption(f":material/info: {bp.NOTA_POR_FORMULA if por_formula else bp.NOTA_TABELA_18}")
@@ -1433,6 +1588,30 @@ if medidas is not None:
 
 st.subheader("Verificações", help=AJUDA["res_verificacoes"])
 mostrar_verificacoes_por_status(list(resultado.grupos))
+# as regras de detalhamento e as condições de método que reprovam (ou já dispensadas): o
+# responsável técnico pode dispensá-las com justificativa — resistência e equilíbrio, nunca
+candidatas = [v for v in resultado.verificacoes if bp.dispensavel(v) or bp.dispensada(v)]
+if candidatas:
+    with st.container(border=True), secao_protegida("Dispensas do responsável técnico"):
+        st.subheader("Dispensas do responsável técnico", help=AJUDA["sec_dispensas"])
+        mapa = st.session_state.setdefault(MAPA_DISPENSAS, {})
+        for v in candidatas:
+            chave_d = _chave_da_dispensa(v.nome)
+            mapa[chave_d] = v.nome
+            marcada = st.toggle(
+                f"Dispensar: {v.nome}",
+                key=f"pb_disp_on_{chave_d}",
+                help=AJUDA["dispensa_marcar"],
+            )
+            if marcada:
+                st.text_area(
+                    "Justificativa do responsável técnico (vai no memorial)",
+                    key=f"pb_disp_txt_{chave_d}",
+                    placeholder="Por que esta regra pode ser dispensada nesta obra",
+                    help=AJUDA["dispensa_texto"],
+                )
+                if not str(st.session_state.get(f"pb_disp_txt_{chave_d}") or "").strip():
+                    st.caption(":material/info: A dispensa só vale com a justificativa escrita.")
 st.download_button(
     "Verificações (CSV)",
     data=csv_verificacoes(list(resultado.verificacoes)),

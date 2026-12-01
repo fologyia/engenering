@@ -9,7 +9,12 @@ Cada figura mostra uma conta do memorial, ao lado dela:
   face da mesa e a largura b_eff aberta a 45° (limitada pela borda e pela metade do espaçamento);
 * :func:`figura_do_cone` — a planta do bloco com a área projetada A_Nc do cone de concreto do grupo
   tracionado (o quadrado de lado 3·h_ef de cada chumbador, cortado pelas bordas e pela
-  sobreposição) e as distâncias às bordas.
+  sobreposição) e as distâncias às bordas;
+* :func:`figura_da_ruptura_da_borda` e :func:`figura_da_frente_da_placa` — a superfície de ruptura
+  do concreto pela cortante (ACI 318-19 17.7.2 e 17.11.3): a planta com c_a1 e o traço da superfície,
+  e a face do bloco com a área projetada A_Vc;
+* :func:`figura_da_interacao` — o ponto (V/φV_n; N/φN_n) de cada combinação contra a fronteira da
+  interação da 17.8.
 
 Desenhos em tons de cinza, legíveis impressos em preto e branco; as medidas saem das mesmas
 funções do cálculo (:func:`core.base_de_pilar.aberturas_a_45_graus`,
@@ -386,6 +391,258 @@ def figura_do_cone(r: bp.ResultadoBase, combinacao: str = "") -> ImagemDiagrama 
 
 
 # ============================================================================================
+# Ruptura do concreto da borda por cortante (planta e face do bloco)
+# ============================================================================================
+def _face_do_bloco(
+    imagem: Image.Image,
+    d: ImageDraw.ImageDraw,
+    caixa: tuple[int, int, int, int],
+    largura: float,
+    h_a: float,
+    de: float,
+    ate: float,
+    altura: float,
+    vazio: tuple[float, float, float] | None = None,
+) -> dg.Tela:
+    """A face do bloco para onde a cortante empurra, com A_Vc hachurada (mm; v ao longo da face,
+    de −largura/2 a +largura/2; profundidade para baixo). ``vazio`` (de, até, altura) é a área de
+    contato da placa de cisalhamento, que fica fora de A_Vc."""
+    margem = 0.12 * max(largura, h_a)
+    tela = dg.Tela([(-largura / 2 - margem, -margem), (largura / 2 + margem, h_a + margem)], caixa)
+    d.polygon([tela(-largura / 2, 0), tela(largura / 2, 0), tela(largura / 2, h_a), tela(-largura / 2, h_a)], fill=_CONCRETO, outline=_TRACO, width=2 * ESC)  # fmt: skip
+    area = [tela(de, 0), tela(ate, 0), tela(ate, altura), tela(de, altura)]
+    d.polygon(area, fill=_FUNDO)
+    _hachurar(imagem, area, passo=9 * ESC)
+    d.polygon(area, outline=_TRACO, width=2 * ESC)
+    if vazio is not None:
+        v0, v1, prof = vazio
+        buraco = [tela(v0, 0), tela(v1, 0), tela(v1, prof), tela(v0, prof)]
+        d.polygon(buraco, fill=_FUNDO, outline=_TRACO, width=ESC)
+    _cota(d, tela(de, 0), tela(ate, 0), (0, -1), f"{_n(ate - de, 0)} mm", 10 * ESC)
+    _cota(d, tela(ate, 0), tela(ate, altura), (1, 0), f"{_n(altura, 0)} mm", 10 * ESC)
+    _cota(d, tela(-largura / 2, 0), tela(-largura / 2, h_a), (-1, 0), f"h_a = {_n(h_a, 0)}", 10 * ESC)  # fmt: skip
+    return tela
+
+
+def figura_da_ruptura_da_borda(r: bp.ResultadoBase, combinacao: str = "") -> ImagemDiagrama | None:
+    """A ruptura do concreto da borda pela cortante dos chumbadores (ACI 318-19 17.7.2): a planta
+    com a fila da frente, c_a1 e o traço da superfície, e a face do bloco com A_Vc."""
+    detalhe = bp.detalhe_da_ruptura_da_borda(r)
+    if detalhe is None:
+        return None
+    v, resistente, m = detalhe
+    e, g = r.entrada, r.geometria
+    eixo, sinal = int(m["eixo"]), int(m["sinal"])
+    bx, by, h_a, c1 = m["bx"], m["by"], m["h_a"], m["c1"]
+    imagem = Image.new("RGB", (_LARGURA_PX * ESC, _ALTURA_PX * ESC), _FUNDO)
+    d = ImageDraw.Draw(imagem)
+    # planta do bloco (y para cima nas contas; a tela tem y para baixo)
+    margem = 0.12 * max(bx, by)
+    planta = dg.Tela([(-bx / 2 - margem, -by / 2 - margem), (bx / 2 + margem, by / 2 + margem)], (20, 40, 440, 520))  # fmt: skip
+    d.polygon(_retangulo(planta, -bx / 2, -by / 2, bx / 2, by / 2), fill=_CONCRETO, outline=_TRACO, width=2 * ESC)  # fmt: skip
+    dx, dy = e.desloc_x_mm, e.desloc_y_mm
+    d.polygon(_retangulo(planta, dx - g.lx / 2, dy - g.ly / 2, dx + g.lx / 2, dy + g.ly / 2), fill=_PLACA, outline=_TRACO)  # fmt: skip
+    fila = [tuple(p) for p in m["fila"]]
+    # o traço da superfície em planta: da fila da frente até a face, abrindo 1,5·c_a1 de cada lado
+    frente = m["frente"]
+    face = sinal * (bx if eixo == 0 else by) / 2
+    transversais = [p[1 - eixo] for p in fila]
+
+    def ponto(ao_longo: float, transversal: float) -> Ponto:
+        x, y = (ao_longo, transversal) if eixo == 0 else (transversal, ao_longo)
+        return planta(x, -y)
+
+    traco = [
+        ponto(frente, min(transversais)), ponto(frente, max(transversais)),
+        ponto(face, m["ate"]), ponto(face, m["de"]),
+    ]  # fmt: skip
+    _hachurar(imagem, traco, passo=9 * ESC)
+    d.polygon(traco, outline=_TRACO, width=2 * ESC)
+    na_fila = {(round(p[0], 6), round(p[1], 6)) for p in fila}
+    for x, y in g.posicoes:
+        xb, yb = x + dx, y + dy
+        _chumbador(d, planta, xb, yb, r.linha.d_b / 2, (round(xb, 6), round(yb, 6)) in na_fila)
+    meio = (min(transversais) + max(transversais)) / 2
+    inicio = ponto(frente - sinal * 0.18 * c1, meio)
+    _seta(d, inicio, ponto(frente - sinal * 0.02 * c1, meio))
+    lado = (0, -1) if eixo == 0 else (-1, 0)
+    _cota(d, ponto(frente, max(transversais)), ponto(face, max(transversais)), lado, f"c_a1 = {_n(c1, 0)}", 16 * ESC)  # fmt: skip
+    _texto(d, (230 * ESC, 32 * ESC), "Planta do bloco", "mb", negrito=True)
+    # a face do bloco
+    largura_face = by if eixo == 0 else bx
+    _face_do_bloco(imagem, d, (470, 80, 880, 470), largura_face, h_a, m["de"], m["ate"], m["altura"])  # fmt: skip
+    _texto(d, (675 * ESC, 32 * ESC), "Face do bloco: A_Vc", "mb", negrito=True)
+    _texto(d, (675 * ESC, 500 * ESC), f"A_Vc = {_n(m['a_vc'] / 100, 0)} cm²; A_Vco = 4,5·c_a1² = {_n(m['a_vco'] / 100, 0)} cm²", "mm")  # fmt: skip
+    direcao = ("+" if sinal > 0 else "−") + ("x" if eixo == 0 else "y")
+    titulo = "Ruptura do concreto da borda pela cortante" + (
+        f" — {combinacao}" if combinacao else ""
+    )
+    legenda = (
+        f"Planta: a fila da frente (em preto) leva a cortante para a face {direcao} do bloco "
+        f"(ACI 318-19 17.7.2, a hipótese do AISC Design Guide 1); hachurado, o traço da superfície "
+        f"de ruptura, que abre 1,5·c_a1 de cada lado. Face: a área projetada A_Vc, de altura "
+        f"mín(1,5·c_a1; h_a). V = {_n(v / 1e3, 1)} kN; φ·V_cbg = {_n(resistente / 1e3, 1)} kN."
+    )
+    return figura_final(imagem, titulo, legenda)
+
+
+def figura_da_frente_da_placa(r: bp.ResultadoBase, combinacao: str = "") -> ImagemDiagrama | None:
+    """O concreto à frente da placa de cisalhamento (ACI 318-19 17.11.3): a placa, c_a1 e a face do
+    bloco com A_Vc, descontada a área de contato A_ef,sl."""
+    detalhe = bp.detalhe_da_frente_da_placa(r)
+    if detalhe is None:
+        return None
+    v, resistente, m = detalhe
+    c1, h_ef, h_a = m["c1"], m["h_ef"], m["h_a"]
+    meia_l, meia_t = m["meia_l"], m["meia_t"]
+    largura, espessura = m["largura_face"], m["espessura"]
+    imagem = Image.new("RGB", (_LARGURA_PX * ESC, _ALTURA_PX * ESC), _FUNDO)
+    d = ImageDraw.Draw(imagem)
+    # planta local: u ao longo da cortante (para a direita), v transversal; a placa no centro
+    margem = 0.15 * max(meia_l, meia_t)
+    planta = dg.Tela([(-margem - espessura, -meia_t - margem), (meia_l + margem, meia_t + margem)], (20, 60, 440, 500))  # fmt: skip
+    d.polygon([planta(-espessura - margem * 0.6, -meia_t), planta(meia_l, -meia_t), planta(meia_l, meia_t), planta(-espessura - margem * 0.6, meia_t)], fill=_CONCRETO, outline=_TRACO, width=2 * ESC)  # fmt: skip
+    face = meia_l
+    traco = [planta(espessura / 2, -largura / 2), planta(espessura / 2, largura / 2), planta(face, m["ate"]), planta(face, m["de"])]  # fmt: skip
+    _hachurar(imagem, traco, passo=9 * ESC)
+    d.polygon(traco, outline=_TRACO, width=2 * ESC)
+    d.polygon([planta(-espessura / 2, -largura / 2), planta(espessura / 2, -largura / 2), planta(espessura / 2, largura / 2), planta(-espessura / 2, largura / 2)], fill=_PILAR, outline=_TRACO, width=2 * ESC)  # fmt: skip
+    _seta(d, planta(-espessura / 2 - 0.25 * c1, 0), planta(-espessura / 2 - 0.02 * c1, 0))
+    _cota(d, planta(espessura / 2, largura / 2), planta(face, largura / 2), (0, -1), f"c_a1 = {_n(c1, 0)}", 14 * ESC)  # fmt: skip
+    _texto(d, (230 * ESC, 32 * ESC), "Planta: a placa de cisalhamento", "mb", negrito=True)
+    _face_do_bloco(imagem, d, (470, 80, 880, 470), 2 * meia_t, h_a, m["de"], m["ate"], m["altura"], vazio=(-largura / 2, largura / 2, h_ef))  # fmt: skip
+    _texto(d, (675 * ESC, 32 * ESC), "Face do bloco: A_Vc sem A_ef,sl", "mb", negrito=True)
+    _texto(d, (675 * ESC, 500 * ESC), f"A_Vc = {_n(m['a_vc'] / 100, 0)} cm²; h_ef,sl = {_n(h_ef, 0)} mm", "mm")  # fmt: skip
+    titulo = "Concreto à frente da placa de cisalhamento" + (
+        f" — {combinacao}" if combinacao else ""
+    )
+    legenda = (
+        "Planta: a placa de cisalhamento (cinza) empurra o concreto até a face do bloco; hachurado, o "
+        "traço da superfície de ruptura, que abre 1,5·c_a1 de cada lado. Face: A_Vc até "
+        f"h_ef,sl + 1,5·c_a1 (limitada por h_a), sem a área de contato A_ef,sl (o retângulo em branco, "
+        f"ACI 318-19 17.11.3.1.1). V = {_n(v / 1e3, 1)} kN; φ·V_cb,sl = {_n(resistente / 1e3, 1)} kN."
+    )
+    return figura_final(imagem, titulo, legenda)
+
+
+# ============================================================================================
+# Interação tração × cortante (ACI 318-19 17.8)
+# ============================================================================================
+def figura_da_interacao(r: bp.ResultadoBase) -> ImagemDiagrama | None:
+    """O ponto (V/φV_n; N/φN_n) de cada combinação contra a fronteira da ACI 318-19 17.8: até 0,2
+    numa delas, a outra vai a 1,0; acima, a soma vai a 1,2."""
+    pontos: list[tuple[str, tuple[float, float]]] = []
+    if r.casos:
+        pontos = [(i.caso.nome, i.resultado.interacao) for i in r.casos if i.resultado.interacao]
+    elif r.interacao is not None:
+        pontos = [("", r.interacao)]
+    if not pontos:
+        return None
+    imagem = Image.new("RGB", (_LARGURA_PX * ESC, _ALTURA_PX * ESC), _FUNDO)
+    d = ImageDraw.Draw(imagem)
+    maximo = max(1.3, max(max(p[0], p[1]) for _, p in pontos) * 1.1)
+    tela = dg.Tela([(0.0, -maximo), (maximo * 1.55, 0.0)], (70, 30, 870, 500))
+
+    def q(v: float, n: float) -> Ponto:  # V no eixo horizontal, N no vertical (para cima)
+        return tela(v, -n)
+
+    fronteira = [q(0, 1.0), q(0.2, 1.0), q(1.0, 0.2), q(1.0, 0), q(0, 0)]
+    d.polygon(fronteira, fill="#eef2f7")
+    d.line(fronteira[:4], fill=_TRACO, width=3 * ESC)
+    for k in range(int(maximo * 10) + 1):  # grade a cada 0,1
+        t = k / 10
+        cor = "#d1d5db" if k % 5 else "#9ca3af"
+        d.line([q(t, 0), q(t, maximo)], fill=cor, width=ESC)
+        d.line([q(0, t), q(maximo, t)], fill=cor, width=ESC)
+        if k % 2 == 0:
+            if k:  # o zero fica só no eixo vertical, para não sobrepor
+                _texto(d, dg.mais(q(t, 0), (0, 1), 6 * ESC), _n(t, 1), "mt")
+            _texto(d, dg.mais(q(0, t), (-1, 0), 6 * ESC), _n(t, 1), "rm")
+    _texto(d, dg.mais(q(maximo, 0), (0, 1), 26 * ESC), "V/φV_n", "rt", negrito=True)
+    _texto(d, dg.mais(q(0, maximo), (1, 0), 8 * ESC), "N/φN_n", "lm", negrito=True)
+    _texto(d, q(0.62, 0.62), "N + V ≤ 1,2", "lb")
+    for nome, (n, v) in pontos:
+        c = q(v, n)
+        dentro = (
+            (n <= 0.2 and v <= 1.0)
+            or (v <= 0.2 and n <= 1.0)
+            or (n + v <= 1.2 and n <= 1 and v <= 1)
+        )
+        raio = 6 * ESC
+        d.ellipse([c[0] - raio, c[1] - raio, c[0] + raio, c[1] + raio], fill=_TRACO if dentro else _FUNDO, outline=_TRACO, width=2 * ESC)  # fmt: skip
+        if nome:
+            _texto(d, dg.mais(c, (1, -1), 10 * ESC), nome, "lb")
+    pior = max(pontos, key=lambda par: par[1][0] + par[1][1])
+    titulo = "Interação tração × cortante nos chumbadores (ACI 318-19 17.8)"
+    legenda = (
+        "Cada ponto é uma combinação: N/φN_n e V/φV_n pelo modo que governa cada uma (aço ou "
+        "concreto). Dentro da área sombreada, atende: até 0,2 numa delas, a outra vai a 1,0 "
+        "(17.8.1 e 17.8.2); acima, N/φN_n + V/φV_n ≤ 1,2 (17.8.3). Ponto vazio: não atende. "
+        f"Mais exigente: {pior[0] or 'a combinação calculada'}, N/φN_n = {_n(pior[1][0], 2)} e "
+        f"V/φV_n = {_n(pior[1][1], 2)}."
+    )
+    return figura_final(imagem, titulo, legenda)
+
+
+# ============================================================================================
+# Placa flexível (elementos finitos): o mapa da pressão no concreto
+# ============================================================================================
+def figura_da_placa_flexivel(r: bp.ResultadoBase, flex: Any) -> ImagemDiagrama:
+    """A planta da placa deformável: a pressão no concreto em tons (mais escuro, mais pressão), o
+    perfil, os chumbadores com a tração de cada um (placa flexível e, entre parênteses, rígida)."""
+    g = r.geometria
+    xs, ys, pressoes = flex.xs, flex.ys, flex.pressoes
+    pico = max(flex.pressao_maxima, 1e-9)
+    margem = 0.12 * max(g.lx, g.ly)
+    imagem = Image.new("RGB", (_LARGURA_PX * ESC, _ALTURA_PX * ESC), _FUNDO)
+    d = ImageDraw.Draw(imagem)
+    tela = dg.Tela([(-g.lx / 2 - margem, -g.ly / 2 - margem), (g.lx / 2 + margem, g.ly / 2 + margem)], (30, 40, 700, 520))  # fmt: skip
+
+    def tom(p: float) -> str:
+        f = max(0.0, min(1.0, p / pico))
+        claro, escuro = (255, 255, 255), (30, 64, 175)
+        r_, g_, b_ = (round(c + (s - c) * f) for c, s in zip(claro, escuro, strict=True))
+        return f"#{r_:02x}{g_:02x}{b_:02x}"
+
+    for j in range(len(ys) - 1):
+        for i in range(len(xs) - 1):
+            media = (
+                pressoes[j][i] + pressoes[j][i + 1] + pressoes[j + 1][i] + pressoes[j + 1][i + 1]
+            ) / 4
+            if media <= 0:
+                continue
+            d.polygon(_retangulo(tela, xs[i], ys[j], xs[i + 1], ys[j + 1]), fill=tom(media))
+    d.polygon(
+        _retangulo(tela, -g.lx / 2, -g.ly / 2, g.lx / 2, g.ly / 2), outline=_TRACO, width=2 * ESC
+    )
+    d.polygon([tela(x, -y) for x, y in bp.contorno_do_perfil(g)], outline=_TRACO, width=2 * ESC)
+    for k, ((x, y), f_flex, f_rig) in enumerate(
+        zip(g.posicoes, flex.forcas_nos_chumbadores, r.forcas_nos_chumbadores, strict=True), 1
+    ):
+        _chumbador(d, tela, x, y, r.linha.d_b / 2, f_flex > 0)
+        direcao = (1 if x >= 0 else -1, -1 if y >= 0 else 1)
+        texto = f"{k}: {_n(f_flex / 1e3, 1)} ({_n(f_rig / 1e3, 1)}) kN"
+        _texto(d, dg.mais(tela(x, -y), direcao, 22 * ESC), texto, "mm")
+    # a escala de tons
+    for k in range(11):
+        y0 = (120 + 30 * k) * ESC
+        d.rectangle(
+            [740 * ESC, y0, 770 * ESC, y0 + 30 * ESC], fill=tom(pico * (10 - k) / 10), outline=_COTA
+        )
+        _texto(d, (778 * ESC, y0 + 15 * ESC), f"{_n(pico * (10 - k) / 10, 2)} MPa", "lm")
+    _texto(d, (760 * ESC, 100 * ESC), "Pressão", "mm", negrito=True)
+    titulo = "Placa flexível (elementos finitos): pressão no concreto e tração nos chumbadores"
+    legenda = (
+        f"Planta: a pressão no concreto da placa deformável (t_p = {_n(r.entrada.t_placa_mm, 1)} mm, "
+        f"{flex.elementos} elementos), mais escura onde é maior (máxima {_n(flex.pressao_maxima, 2)} "
+        "MPa); em cada chumbador, a tração na placa flexível e, entre parênteses, na placa rígida da "
+        "norma. Molas do concreto e dos chumbadores pela EN 1993-1-8 (Tabela 6.11): é uma comparação, "
+        "a verificação da base continua a da placa rígida."
+    )
+    return figura_final(imagem, titulo, legenda)
+
+
+# ============================================================================================
 # As figuras de cada verificação (para o memorial separado)
 # ============================================================================================
 def figuras_das_contas(r: bp.ResultadoBase) -> dict[str, list[ImagemDiagrama]]:
@@ -437,4 +694,13 @@ def figuras_das_contas(r: bp.ResultadoBase) -> dict[str, list[ImagemDiagrama]]:
             and por_nome[nome_cone].status != "ALERTA"
         ):
             anexar(nome_cone, figura_do_cone(*resultado_de(nome_cone)))
+    # as superfícies de ruptura do concreto pela cortante e a interação da 17.8
+    for nome_ruptura, desenhar in (
+        (bp.LINHA_RUPTURA_DA_BORDA, figura_da_ruptura_da_borda),
+        (bp.LINHA_FRENTE_DA_PLACA, figura_da_frente_da_placa),
+    ):
+        if nome_ruptura in por_nome and por_nome[nome_ruptura].solicitante is not None:
+            anexar(nome_ruptura, desenhar(*resultado_de(nome_ruptura)))
+    if bp.LINHA_INTERACAO in por_nome and por_nome[bp.LINHA_INTERACAO].status != "ALERTA":
+        anexar(bp.LINHA_INTERACAO, figura_da_interacao(r))
     return saida

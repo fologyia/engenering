@@ -141,7 +141,9 @@ def test_caso_c_tracao_completo():
     assert aco_v.solicitante == pytest.approx(1.2)
     a_se = bp.ROSCAS['3/4"'].area_resistente
     assert aco_v.resistente == pytest.approx(0.65 * 0.6 * a_se * 400 * 0.80 / 1e3, rel=1e-9)
-    assert bp.LINHA_FLEXAO_NA_ARGAMASSA not in _nomes(r)
+    # e_n = 50 mm, mais grosso que os 40 mm da Tabela 18 no Ø 3/4": a flexão do chumbador entra
+    # (complementar à ACI, com a arruela soldada prendendo o topo) e passa com 1,2 kN
+    assert _linha(r, bp.LINHA_FLEXAO_NA_ARGAMASSA).status == "OK"
     # 17.8: N/φN_n é o do modo que governa (o cone, 0,38), não só o do aço (0,11): a interação
     # é exigida e passa
     interacao = _linha(r, "Interação tração × cortante")

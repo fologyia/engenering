@@ -232,9 +232,9 @@ AJUDA: dict[str, str] = {
     "res_tp": "Espessura mínima da placa calculada pela norma × a espessura adotada.",
     "res_governa": "A verificação com o maior aproveitamento — a que manda no dimensionamento.",
     "res_figura": (
-        "Planta e corte da base com as cotas. Em vermelho, os chumbadores tracionados; em azul, "
-        "a pressão de contato no trecho ℓ_c sob a placa. Na flexão oblíqua, a planta mostra a "
-        "zona comprimida hachurada e a linha neutra (LN) inclinada."
+        "Planta e corte da base com as cotas. Em vermelho, os chumbadores tracionados, com o número "
+        "da tabela de esforços; em azul, a pressão de contato no trecho ℓ_c sob a placa. Na flexão "
+        "oblíqua, a planta mostra a zona comprimida hachurada e a linha neutra (LN) inclinada."
     ),
     "res_adotado": (
         "As medidas para o desenho de fabricação: placa, chumbadores, furo, ancoragem, arruela, "
@@ -387,6 +387,84 @@ AJUDA: dict[str, str] = {
     ),
     "caso_desenho": (
         "Qual combinação o desenho mostra: as forças nos chumbadores e a pressão no concreto "
-        "mudam de uma para outra."
+        "mudam de uma para outra. Ao lado do nome vem por que ela importa: a verificação que ela "
+        "governa, a maior tração, a maior compressão ou o maior momento."
+    ),
+    "ductil": (
+        "Diz se o aço da barra estica bastante antes de romper (dúctil). A ACI 318-19 chama de "
+        "dúctil o aço com alongamento de 14 % ou mais e redução de área de 30 % ou mais no ensaio "
+        "de tração. O programa já escolhe pelo aço da barra, qualquer que seja o tipo de "
+        "chumbador; troque só se o certificado da barra disser outra coisa. Frágil ou não "
+        "comprovado usa um fator de segurança maior no aço."
+    ),
+    "nao_fissurado": (
+        "Marque só se a análise do bloco mostrar que o concreto não fissura em serviço onde ficam "
+        "os chumbadores. Então a ACI 318-19 deixa contar mais resistência: 25 % no cone, 40 % no "
+        "arrancamento da cabeça e 40 % na ruptura da borda pela cortante. Vale para chumbadores "
+        "concretados; nos pós-instalados o cone continua como fissurado. A hipótese vai no memorial."
+    ),
+    "armadura_de_borda": (
+        "Marque se há uma barra de Ø 12,5 mm ou maior entre os chumbadores e a borda do bloco. Com "
+        "o concreto fissurado, a ruptura da borda pela cortante ganha 20 % (ψ_c,V = 1,2 da ACI "
+        "318-19)."
+    ),
+    "sec_conferir": (
+        "As contas da base em números, para conferir à mão: o equilíbrio (compressão no concreto, "
+        "tração nos chumbadores e o que sobra), a linha neutra, a pressão máxima e a força em cada "
+        "chumbador. Os mesmos números vão no memorial."
+    ),
+    "res_equilibrio": (
+        "O equilíbrio da base na combinação desenhada. A compressão no concreto menos a tração nos "
+        "chumbadores tem de dar a força axial, e os momentos também: a linha da sobra mostra o que "
+        "faltou e deve ser zero. Momentos positivos comprimem os lados x e y positivos."
+    ),
+    "res_chumbadores": (
+        "A tração e a cortante de cada chumbador, com o número do desenho. As duas últimas colunas "
+        "dividem cada força pela resistência do aço do chumbador (ACI 318-19). Com folga no furo e "
+        "sem torção não se sabe quais chumbadores encostam primeiro: cada um aparece com a cortante "
+        "que pode levar. Com o atrito ou a placa de cisalhamento, a cortante não vai a eles."
+    ),
+    "mostrar_figuras": (
+        "Mostra as figuras que conferem as contas: a pressão sob a placa, a tração a 45°, o cone "
+        "de concreto, a ruptura da borda, o concreto à frente da placa de cisalhamento e a "
+        "interação tração × cortante. Cada uma é da combinação que governa a verificação dela, e as "
+        "mesmas vão no memorial."
+    ),
+    "sec_dispensas": (
+        "Às vezes uma regra de detalhamento, ou a condição de um método, não é atendida mesmo com "
+        "força pequena, e a ligação funciona. Aqui você, como responsável técnico, pode dispensar "
+        "essa regra escrevendo a justificativa. A linha fica marcada como dispensada, a base sai "
+        "como aprovada com dispensa e a justificativa vai no memorial. Resistência e equilíbrio não "
+        "podem ser dispensados."
+    ),
+    "dispensa_marcar": (
+        "Ligue para dispensar esta regra. A dispensa só vale com a justificativa escrita logo abaixo."
+    ),
+    "sec_flexivel": (
+        "A norma supõe a placa rígida. Aqui a mesma base é resolvida com a placa deformável, por "
+        "elementos finitos, para ver se essa hipótese pesa: a pressão que se concentra junto do "
+        "perfil, a placa que descola na borda e a tração que muda nos chumbadores. É só uma "
+        "comparação: a verificação da base continua a da norma, e o memorial não traz esta conta."
+    ),
+    "calcular_flexivel": (
+        "Ligue para calcular a placa flexível na combinação desenhada. Leva menos de um segundo, mas "
+        "fica desligado para a página não recalcular à toa."
+    ),
+    "res_flexivel_pressao": (
+        "A maior pressão no concreto com a placa deformável. Bem maior que a da placa rígida indica "
+        "pressão concentrada junto do perfil: a placa está fina para a hipótese da norma."
+    ),
+    "res_flexivel_tensao": (
+        "A maior tensão de flexão na placa deformável, calculada como elástica (6·m/t²). Acima do "
+        "f_y/γ_a1 a placa já plastificaria em algum ponto; a espessura da norma conta com a "
+        "plastificação, então use este número como indicação, não como verificação."
+    ),
+    "res_flexivel_chumbador": (
+        "A maior tração num chumbador com a placa deformável. Maior que a da placa rígida mostra o "
+        "efeito alavanca: a borda da placa encosta no concreto e o chumbador puxa mais."
+    ),
+    "dispensa_texto": (
+        "Escreva por que a regra pode ser dispensada nesta obra: o motivo técnico ou o documento "
+        "que comprova. O texto vai no memorial, junto da regra que ela dispensa."
     ),
 }

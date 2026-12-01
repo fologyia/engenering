@@ -163,6 +163,7 @@ def _planta(dr: ImageDraw.ImageDraw, r: bp.ResultadoBase, caixa: tuple[int, int,
     # chumbadores: arruela especial, furo e o chumbador
     lado = tab.lado_da_arruela / 2
     tracionados = {i for i, f in enumerate(r.forcas_nos_chumbadores) if f > 0}
+    fonte_numero = _fonte(10 * ESC)
     for i, (x, y) in enumerate(g.posicoes):
         _retangulo(dr, tela, x - lado, y - lado, x + lado, y + lado, fill=_ARRUELA, outline=dg.COR_LINHA, width=ESC)  # fmt: skip
         c = p(x, y)
@@ -171,6 +172,18 @@ def _planta(dr: ImageDraw.ImageDraw, r: bp.ResultadoBase, caixa: tuple[int, int,
         dr.ellipse([c[0] - raio_furo, c[1] - raio_furo, c[0] + raio_furo, c[1] + raio_furo], fill="#ffffff", outline=dg.COR_LINHA, width=ESC)  # fmt: skip
         cor = _TRACAO if i in tracionados else _CHUMBADOR
         dr.ellipse([c[0] - raio, c[1] - raio, c[0] + raio, c[1] + raio], fill=cor)
+        # o número do chumbador (o mesmo da tabela de esforços), no canto de fora da arruela
+        sx = 1.0 if x >= 0 else -1.0
+        sy = -1.0 if y >= 0 else 1.0  # a tela tem y para baixo
+        recuo = max(lado * tela.esc - 7 * ESC, raio + 6 * ESC)
+        dr.text((c[0] + sx * recuo, c[1] + sy * recuo), str(i + 1), fill=dg.COR_TEXTO, font=fonte_numero, anchor="mm")  # fmt: skip
+    if e.cortante == bp.CORTANTE_PLACA:  # furos de inspeção do graute (ACI 318-19 17.11.1.2)
+        r_furo = bp.FURO_DE_INSPECAO_MM / 2
+        y_furo = max(e.b_h_mm / 4, g.t_w / 2 + r_furo + 5)
+        for lado_x in (-1.0, 1.0):
+            centro = p(lado_x * (e.t_pv_mm / 2 + r_furo + 3), y_furo)
+            rr = r_furo * tela.esc
+            dr.ellipse([centro[0] - rr, centro[1] - rr, centro[0] + rr, centro[1] + rr], fill="#ffffff", outline=_CISALHAMENTO, width=ESC)  # fmt: skip
     # a linha neutra da flexão oblíqua, tracejada sobre a placa
     neutra = _linha_neutra(g, r.zona_comprimida) if r.zona_comprimida else None
     if neutra is not None:
@@ -548,6 +561,7 @@ def figura_da_base(r: bp.ResultadoBase) -> ImagemDiagrama:
         )
     if e.cortante == bp.CORTANTE_PLACA:
         itens2.append(("tracejado", _CISALHAMENTO, f"Placa de cisalhamento {_n(e.b_h_mm)} × {_n(e.t_pv_mm, 1)} mm, b_v = {_n(e.b_v_mm)} mm"))  # fmt: skip
+        itens2.append(("area", "#ffffff", f"Furos de inspeção do graute Ø {_n(bp.FURO_DE_INSPECAO_MM)} mm"))  # fmt: skip
     if e.ancoragem == bp.ANCORAGEM_QUIMICO:
         itens2.append(("area", _RESINA, "Resina no furo (químico; furo exagerado no desenho)"))
     tracionado = any(f > 0 for f in r.forcas_nos_chumbadores)
@@ -586,9 +600,17 @@ def figura_da_base(r: bp.ResultadoBase) -> ImagemDiagrama:
         if e.m_sd_y_kNm
         else ""
     )
+    dm, dm_y = r.momento_do_binario
+    binario = (
+        f" Pressão e chumbadores com o binário da placa de cisalhamento (ΔM = {_n(dm, 2)}"
+        + (f", ΔM_y = {_n(dm_y, 2)}" if dm_y else "")
+        + " kN·m)."
+        if dm or dm_y
+        else ""
+    )
     dr.text(
         (18 * ESC, 38 * ESC),
-        f"Caso {caso} (NBR 8800:2025, 6.7).{obliqua} Cotas em mm.",
+        f"Caso {caso} (NBR 8800:2025, 6.7).{obliqua}{binario} Cotas em mm.",
         fill=dg.COR_COTA,
         font=_fonte(11 * ESC),
     )
