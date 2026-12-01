@@ -102,7 +102,14 @@ cabecalho_pagina(
     icone=":material/description:",
     cor="blue",
     ajuda_modulo="Memorial de cálculo",
-    acoes=(("app_pages/gestao_projetos.py", "Projeto", ":material/folder_managed:"),),
+    acoes=(
+        (
+            "app_pages/gestao_projetos.py",
+            "Projeto",
+            ":material/folder_managed:",
+            {"vista": "Projeto"},
+        ),
+    ),
 )
 
 sincronizar_projeto_ativo()

@@ -61,9 +61,8 @@ def test_na_nuvem_sem_espelho_toda_pagina_avisa_na_lateral(banco_isolado, nuvem,
     assert len(teste.sidebar.get("download_button")) == 1
 
 
-def test_o_painel_industrial_explica_o_problema_e_como_resolver(banco_isolado, nuvem):
-    teste = abrir("app_pages/painel_industrial.py")
-    assert "Nenhum projeto no banco" in textos(teste.info)
+def test_configuracoes_explica_o_problema_e_como_resolver(banco_isolado, nuvem):
+    teste = abrir("app_pages/configuracoes.py")
     assert "apagado quando o aplicativo reinicia" in textos(teste.warning)
     assert "MECANICA_TOOLKIT_GITHUB_TOKEN" in textos(teste.code)
     assert "disco temporário da hospedagem" in textos(teste.caption)
@@ -145,10 +144,10 @@ def test_espelho_com_token_vencido_aparece_na_lateral_sem_derrubar_o_app(
     assert len(teste.sidebar.get("download_button")) == 1
 
 
-def test_o_painel_nao_chama_de_temporario_o_disco_protegido_pelo_espelho(
+def test_configuracoes_nao_chama_de_temporario_o_disco_protegido_pelo_espelho(
     banco_isolado, nuvem, espelho_github
 ):
-    teste = abrir("app_pages/painel_industrial.py")
+    teste = abrir("app_pages/configuracoes.py")
     assert "disco da hospedagem, com cópia no GitHub" in textos(teste.caption)
     assert "disco temporário" not in textos(teste.caption)
     assert "Projetos sincronizados com o GitHub." in textos(teste.success)

@@ -1,10 +1,16 @@
-"""O menu do programa num lugar só: grupos na ordem do trabalho, páginas na ordem de uso.
+"""O menu do programa num lugar só: áreas, grupos na ordem do trabalho, páginas na ordem de uso.
 
-A barra lateral (:mod:`components.menu_lateral`), a Visão geral (``app_pages/inicio.py``) e o selo
-de grupo no topo de cada página (:func:`components.ui.cabecalho_pagina`) leem daqui, então os três
-dizem sempre a mesma coisa. A ordem dos grupos segue o roteiro do projeto (:mod:`core.roteiro`):
-preparar o projeto, levantar as cargas, ler o modelo (SolidWorks ou Robot), verificar barras, escadas e
-ligações e entregar o memorial; os cálculos de máquinas, as seções e as referências ficam por último.
+A barra lateral (:mod:`components.menu_lateral`), o Painel industrial (as disciplinas), a busca e o
+caminho no topo de cada página (:func:`components.ui.cabecalho_pagina`) leem daqui, então todos
+dizem sempre a mesma coisa.
+
+Áreas (a ordem da barra lateral): **Workspace** (Visão geral, Gestão de projetos e Painel
+industrial), **Cálculos técnicos** (as disciplinas), **Documentos** (validação e memorial),
+**Biblioteca técnica** (seções, materiais, normas e ajuda) e **Configurações**.
+
+Dentro dos cálculos, a ordem dos grupos segue o roteiro do projeto (:mod:`core.roteiro`): preparar
+o projeto, levantar as cargas, ler o modelo (SolidWorks ou Robot), verificar a estrutura metálica;
+depois os elementos de máquinas, as análises avançadas e os fluidos e a térmica.
 
 Sem Streamlit.
 """
@@ -24,12 +30,28 @@ class ItemMenu:
     outros_nomes: tuple[str, ...] = ()  # nomes antigos e apelidos: a busca acha por eles também
 
 
+AREA_WORKSPACE = "Workspace"
+AREA_CALCULOS = "Cálculos técnicos"
+AREA_DOCUMENTOS = "Documentos"
+AREA_BIBLIOTECA = "Biblioteca técnica"
+AREA_CONFIGURACOES = "Configurações"
+AREAS: tuple[str, ...] = (
+    AREA_WORKSPACE,
+    AREA_CALCULOS,
+    AREA_DOCUMENTOS,
+    AREA_BIBLIOTECA,
+    AREA_CONFIGURACOES,
+)
+
+
 @dataclass(frozen=True)
 class GrupoMenu:
     nome: str
     icone: str
     descricao: str
     itens: tuple[ItemMenu, ...]
+    area: str = AREA_CALCULOS
+    resumo: str = ""  # uma linha, para os cartões do Painel industrial
 
     def secoes(self) -> list[tuple[str, list[ItemMenu]]]:
         """Os submenus na ordem em que aparecem; itens sem seção ficam num bloco de nome vazio."""
@@ -45,7 +67,7 @@ VISAO_GERAL = ItemMenu(
     "app_pages/inicio.py",
     "Visão geral",
     ":material/home:",
-    "Acompanhar os indicadores do projeto ativo e acessar os módulos",
+    "Ver o que fazer agora: prioridades, agenda, trabalho recente e favoritos",
 )
 
 ENVIO = "Envio dos dados"
@@ -54,16 +76,44 @@ SOLIDWORKS = "Ferramentas do SolidWorks"
 BARRAS = "Barras e vigas"
 LIGACOES = "Ligações e bases"
 COMPLEMENTOS = "Fadiga e incêndio"
-PECAS = "Peças de máquinas"
-TENSOES = "Tensões e fadiga"
 FLUIDOS = "Fluidos"
 TERMICA = "Térmica"
 
 MENU: tuple[GrupoMenu, ...] = (
     GrupoMenu(
-        "Projeto",
+        "Workspace",
+        ":material/space_dashboard:",
+        "Acompanhar a carteira e as tarefas e abrir as ferramentas técnicas do projeto ativo.",
+        (
+            ItemMenu(
+                "app_pages/gestao_projetos.py",
+                "Gestão de projetos",
+                ":material/folder_managed:",
+                "Acompanhar a carteira, as tarefas e os prazos e abrir um projeto",
+                outros_nomes=(
+                    "Projeto ativo",
+                    "Projetos",
+                    "Projetos permanentes",
+                    "Gestão de projetos industriais",
+                    "Carteira de projetos",
+                    "Painel dos projetos",
+                ),
+            ),
+            ItemMenu(
+                "app_pages/painel_industrial.py",
+                "Painel industrial",
+                ":material/engineering:",
+                "Abrir as ferramentas por disciplina e ver a integridade técnica do projeto",
+                outros_nomes=("Central técnica", "Engenharia industrial"),
+            ),
+        ),
+        area=AREA_WORKSPACE,
+        resumo="Carteira, tarefas e central técnica",
+    ),
+    GrupoMenu(
+        "Preparação do projeto",
         ":material/folder_open:",
-        "Escolher o projeto, seguir o roteiro e definir a base técnica (normas, aço, critério).",
+        "Seguir o roteiro do projeto e definir a base técnica (normas, aço, critério).",
         (
             ItemMenu(
                 "app_pages/roteiro_projeto.py",
@@ -72,32 +122,13 @@ MENU: tuple[GrupoMenu, ...] = (
                 "Saber o próximo passo do projeto, do modelo ao memorial",
             ),
             ItemMenu(
-                "app_pages/gestao_projetos.py",
-                "Projeto ativo",
-                ":material/folder_managed:",
-                "Criar, abrir ou revisar um projeto e os cálculos registrados nele",
-                outros_nomes=("Projetos", "Projetos permanentes", "Gestão de projetos industriais"),
-            ),
-            ItemMenu(
-                "app_pages/painel_industrial.py",
-                "Carteira de projetos",
-                ":material/dashboard:",
-                "Ver a carteira: o que está travado, vencido ou desatualizado",
-                outros_nomes=("Painel industrial", "Painel dos projetos"),
-            ),
-            ItemMenu(
                 "app_pages/base_tecnica.py",
                 "Base técnica do projeto",
                 ":material/tune:",
                 "Definir normas, aço, sobrecarga e critério Anglo do projeto",
             ),
-            ItemMenu(
-                "app_pages/calculos_manuais.py",
-                "Cálculos manuais ou externos",
-                ":material/edit_document:",
-                "Preencher verificações externas e capítulos ainda não calculados",
-            ),
         ),
+        resumo="Roteiro e base técnica do projeto",
     ),
     GrupoMenu(
         "Cargas e vento",
@@ -136,12 +167,13 @@ MENU: tuple[GrupoMenu, ...] = (
                 "Combinar ou envelopar cenários de carga",
             ),
         ),
+        resumo="Ações, vento, plano de cargas e combinações",
     ),
     GrupoMenu(
         "Modelo estrutural",
         ":material/view_in_ar:",
-        "Escolher a origem do modelo (SolidWorks ou Autodesk Robot), enviar os dados, verificar "
-        "as barras e mandar as reações ao civil; ferramentas próprias do SolidWorks.",
+        "Integrações CAE: escolher a origem do modelo (SolidWorks ou Autodesk Robot), enviar os "
+        "dados, verificar as barras e mandar as reações ao civil; ferramentas do SolidWorks.",
         (
             ItemMenu(
                 "app_pages/origem_do_modelo.py",
@@ -212,6 +244,7 @@ MENU: tuple[GrupoMenu, ...] = (
                 secao=SOLIDWORKS,
             ),
         ),
+        resumo="Integrações CAE: Robot, SolidWorks e importação",
     ),
     GrupoMenu(
         "Estrutura metálica",
@@ -392,40 +425,19 @@ MENU: tuple[GrupoMenu, ...] = (
                 outros_nomes=("Situação de incêndio", "TRRF", "Proteção contra fogo", "NBR 14323"),
             ),
         ),
+        resumo="Barras, ligações, placas de base, fadiga e incêndio",
     ),
     GrupoMenu(
-        "Entrega",
-        ":material/description:",
-        "Conferir as pendências do projeto e gerar o memorial em Word ou PDF.",
-        (
-            ItemMenu(
-                "app_pages/central_validacao.py",
-                "Validação do projeto",
-                ":material/fact_check:",
-                "Conferir pendências e preparar a liberação do projeto",
-                outros_nomes=("Central de validação",),
-            ),
-            ItemMenu(
-                "app_pages/central_relatorios.py",
-                "Memorial de cálculo",
-                ":material/description:",
-                "Gerar o memorial de cálculo em Word ou PDF",
-                outros_nomes=("Central de relatórios", "Relatórios"),
-            ),
-        ),
-    ),
-    GrupoMenu(
-        "Mecânica",
+        "Elementos de máquinas",
         ":material/precision_manufacturing:",
-        "Peças de máquinas (parafusos, molas, eixos, engrenagens, ajustes), tensões e fadiga, "
-        "tubulação e redes de fluidos.",
+        "Peças de máquinas: parafusos, roscas, molas, eixos, engrenagens, chavetas, ajustes e "
+        "tolerâncias, vigas e eixos; montador de fórmulas e análise sobre o desenho.",
         (
             ItemMenu(
                 "app_pages/assistente_cargas.py",
                 "Cálculo de peças",
                 ":material/calculate:",
                 "Parafusos, roscas, molas, eixos, engrenagens, vigas e outras peças, caso a caso",
-                secao=PECAS,
                 outros_nomes=("Assistente de cargas", "Elementos de máquinas"),
             ),
             ItemMenu(
@@ -433,21 +445,18 @@ MENU: tuple[GrupoMenu, ...] = (
                 "Montador de fórmulas",
                 ":material/function:",
                 "Ligar seção, esforços e critério e isolar a medida, a carga ou o material",
-                secao=PECAS,
             ),
             ItemMenu(
                 "app_pages/analise_sobre_desenho.py",
                 "Análise sobre o desenho",
                 ":material/ads_click:",
                 "Marcar as partes de um desenho e analisar cada uma no Montador: pino, chapa, eixo",
-                secao=PECAS,
             ),
             ItemMenu(
                 "app_pages/vigas_eixos.py",
                 "Vigas e eixos",
                 ":material/linear_scale:",
                 "Reações, diagramas e flecha de viga ou eixo, e peça ou pórtico desenhado",
-                secao=PECAS,
                 outros_nomes=("Equilíbrio de uma peça", "Pórtico plano"),
             ),
             ItemMenu(
@@ -455,36 +464,48 @@ MENU: tuple[GrupoMenu, ...] = (
                 "Ajustes e tolerâncias",
                 ":material/settings_input_component:",
                 "Furo e eixo pela NBR 6158, aperto do ajuste prensado e cadeia de cotas",
-                secao=PECAS,
             ),
+        ),
+        resumo="Parafusos, molas, eixos, engrenagens e ajustes",
+    ),
+    GrupoMenu(
+        "Análises avançadas",
+        ":material/query_stats:",
+        "Tensões numa peça, círculo de Mohr, fadiga e sensibilidade dos resultados.",
+        (
             ItemMenu(
                 "app_pages/analise_estatica.py",
                 "Análise estática",
                 ":material/functions:",
                 "Calcular tensões numa peça com força, momento, torque ou pressão",
-                secao=TENSOES,
             ),
             ItemMenu(
                 "app_pages/circulo_mohr.py",
                 "Círculo de Mohr",
                 ":material/radio_button_unchecked:",
                 "Achar tensões principais a partir das componentes num ponto",
-                secao=TENSOES,
             ),
             ItemMenu(
                 "app_pages/analise_fadiga.py",
                 "Análise de fadiga",
                 ":material/timeline:",
                 "Verificar fadiga de carga que varia com o tempo",
-                secao=TENSOES,
             ),
             ItemMenu(
                 "app_pages/analise_sensibilidade.py",
                 "Análise de sensibilidade",
                 ":material/query_stats:",
                 "Ver quais dados mais mexem no resultado",
-                secao=TENSOES,
             ),
+        ),
+        resumo="Tensões, círculo de Mohr, fadiga e sensibilidade",
+    ),
+    GrupoMenu(
+        "Fluidos e térmica",
+        ":material/water_drop:",
+        "Tubulações e redes, perda de carga, bombas, tanques, ciclos térmicos, troca de calor e "
+        "circuitos de resfriamento.",
+        (
             ItemMenu(
                 "app_pages/montador_fluidos.py",
                 "Montador de fluidos",
@@ -543,6 +564,36 @@ MENU: tuple[GrupoMenu, ...] = (
                 outros_nomes=("Condução transiente", "Regime transiente", "Aquecimento de peça"),
             ),
         ),
+        resumo="Tubulações, redes, bombas e troca de calor",
+    ),
+    GrupoMenu(
+        "Documentos",
+        ":material/description:",
+        "Conferir as pendências, preencher verificações externas e gerar o memorial em Word ou PDF.",
+        (
+            ItemMenu(
+                "app_pages/central_validacao.py",
+                "Validação do projeto",
+                ":material/fact_check:",
+                "Conferir pendências e preparar a liberação do projeto",
+                outros_nomes=("Central de validação",),
+            ),
+            ItemMenu(
+                "app_pages/central_relatorios.py",
+                "Memorial de cálculo",
+                ":material/description:",
+                "Gerar o memorial de cálculo em Word ou PDF",
+                outros_nomes=("Central de relatórios", "Relatórios"),
+            ),
+            ItemMenu(
+                "app_pages/calculos_manuais.py",
+                "Cálculos manuais ou externos",
+                ":material/edit_document:",
+                "Preencher verificações externas e capítulos ainda não calculados",
+            ),
+        ),
+        area=AREA_DOCUMENTOS,
+        resumo="Validação, memorial e cálculos externos",
     ),
     GrupoMenu(
         "Seções e materiais",
@@ -575,6 +626,8 @@ MENU: tuple[GrupoMenu, ...] = (
                 outros_nomes=("Materiais técnicos",),
             ),
         ),
+        area=AREA_BIBLIOTECA,
+        resumo="Perfis, materiais e seções desenhadas",
     ),
     GrupoMenu(
         "Referências e ajuda",
@@ -606,6 +659,24 @@ MENU: tuple[GrupoMenu, ...] = (
                 "Converter dados para as unidades do programa",
             ),
         ),
+        area=AREA_BIBLIOTECA,
+        resumo="Guia, normas e conversor de unidades",
+    ),
+    GrupoMenu(
+        "Configurações",
+        ":material/settings:",
+        "Dados e backup, armazenamento, favoritos e o nome usado na agenda.",
+        (
+            ItemMenu(
+                "app_pages/configuracoes.py",
+                "Configurações",
+                ":material/settings:",
+                "Fazer backup, exportar a carteira, ajustar favoritos e o nome da agenda",
+                outros_nomes=("Dados e backup", "Preferências"),
+            ),
+        ),
+        area=AREA_CONFIGURACOES,
+        resumo="Dados, backup e preferências",
     ),
 )
 
@@ -627,3 +698,26 @@ def grupo_da_pagina(pagina: str) -> GrupoMenu | None:
             if item.pagina.rsplit("/", 1)[-1].removesuffix(".py") == nome:
                 return grupo
     return None
+
+
+def grupos_da_area(area: str) -> list[GrupoMenu]:
+    """Os grupos de uma área, na ordem do menu."""
+    return [grupo for grupo in MENU if grupo.area == area]
+
+
+def disciplinas() -> list[GrupoMenu]:
+    """Os grupos de cálculo técnico: os cartões do Painel industrial e o menu "Cálculos técnicos"."""
+    return grupos_da_area(AREA_CALCULOS)
+
+
+def caminho_da_pagina(pagina: str) -> tuple[str, ...]:
+    """Área, grupo e título de uma página, para o caminho (breadcrumb) do cabeçalho."""
+    if pagina == VISAO_GERAL.pagina:
+        return (AREA_WORKSPACE, VISAO_GERAL.titulo)
+    grupo = grupo_da_pagina(pagina)
+    item = item_da_pagina(pagina)
+    if grupo is None or item is None:
+        return ()
+    if grupo.area in (AREA_WORKSPACE, AREA_CONFIGURACOES) or grupo.nome == item.titulo:
+        return (grupo.area, item.titulo)
+    return (grupo.area, grupo.nome, item.titulo)

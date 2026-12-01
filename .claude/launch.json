@@ -42,6 +42,15 @@
         "set MECANICA_TOOLKIT_DB=tmp\\copia\\projetos_industriais.sqlite3&& .venv\\Scripts\\streamlit.exe run app.py --server.headless true --server.port 8504"
       ],
       "port": 8504
+    },
+    {
+      "name": "mecanica-toolkit-redesign-demo",
+      "runtimeExecutable": "cmd",
+      "runtimeArgs": [
+        "/c",
+        "set MECANICA_TOOLKIT_DB=tmp\\demo_redesign\\projetos.sqlite3&& .venv\\Scripts\\streamlit.exe run app.py --server.headless true --server.port 8505"
+      ],
+      "port": 8505
     }
   ]
 }

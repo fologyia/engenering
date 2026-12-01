@@ -72,6 +72,22 @@ def _abrir() -> AppTest:
     return teste
 
 
+def _abrir_ja_liberado() -> AppTest:
+    """Sessão que já entrou (a marca de acesso na sessão, como o login deixa).
+
+    O login pelo formulário está coberto em ``test_senha_certa_libera...``. Aqui ele não é
+    repetido porque o AppTest junta numa árvore só as mensagens de antes e depois do
+    ``st.rerun()`` do login: o campo de senha da tela anterior fica na árvore onde a página
+    nova não escreve nada, e o clique seguinte procura o valor dele. No navegador o Streamlit
+    apaga o que ficou velho ao fim da execução.
+    """
+    teste = AppTest.from_file(APP, default_timeout=180)
+    teste.session_state["acesso_marca"] = acesso.marca_da_sessao()
+    teste.run()
+    assert not teste.exception, [str(e.value) for e in teste.exception]
+    return teste
+
+
 def _textos(t: AppTest) -> str:
     return " ".join([*(m.value for m in t.markdown), *(c.value for c in t.caption)])
 
@@ -110,18 +126,15 @@ def test_senha_certa_libera_o_aplicativo_e_mostra_sair(banco_isolado, com_senha)
 
 
 def test_sair_volta_para_a_tela_de_senha(banco_isolado, com_senha):
-    t = _abrir()
-    t.text_input(key="acesso_campo_senha").set_value(SENHA)
-    t.button[0].click().run()
+    t = _abrir_ja_liberado()
     t.button(key="acesso_sair").click().run()
     assert "acesso_marca" not in t.session_state
     assert "acesso restrito" in _textos(t)
 
 
 def test_trocar_a_senha_derruba_a_sessao_aberta(banco_isolado, com_senha, monkeypatch):
-    t = _abrir()
-    t.text_input(key="acesso_campo_senha").set_value(SENHA)
-    t.button[0].click().run()
+    t = _abrir_ja_liberado()
+    assert "acesso restrito" not in _textos(t)
     monkeypatch.setenv(acesso.VARIAVEL_SENHA, "outra-senha-2026")
     t.run()
     assert "acesso restrito" in _textos(t)

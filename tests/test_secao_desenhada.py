@@ -445,7 +445,7 @@ def test_menu_abre_o_grupo_da_pagina_e_busca_leva_ao_caso(tmp_path):
     at = AppTest.from_file(APP, default_timeout=120).run()
     assert not at.exception
     rotulos = {c.label for c in at.sidebar.children.values() if hasattr(c, "label")}
-    assert {"Projeto", "Seções e materiais", "Referências e ajuda"} <= rotulos
+    assert {"Preparação do projeto", "Seções e materiais", "Referências e ajuda"} <= rotulos
     opcoes = at.sidebar.selectbox(key="menu_busca").options
     assert any(o.startswith("Desenhar seção") for o in opcoes)
     assert any("Parafuso" in o and "Assistente" in o for o in opcoes)

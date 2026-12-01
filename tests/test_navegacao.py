@@ -27,16 +27,28 @@ def test_modulos_tecnicos_seguem_o_menu():
 
 def test_grupos_na_ordem_do_trabalho_e_com_descricao():
     nomes = [g.nome for g in nv.MENU]
-    assert nomes[:8] == [
-        "Projeto",
+    assert nomes == [
+        "Workspace",
+        "Preparação do projeto",
         "Cargas e vento",
         "Modelo estrutural",
         "Estrutura metálica",
-        "Entrega",
-        "Mecânica",
+        "Elementos de máquinas",
+        "Análises avançadas",
+        "Fluidos e térmica",
+        "Documentos",
         "Seções e materiais",
         "Referências e ajuda",
+        "Configurações",
     ]
+    # As áreas da barra lateral (Especificação de redesign, rev. 01), sempre nesta ordem.
+    areas = list(dict.fromkeys(g.area for g in nv.MENU))
+    assert areas == list(nv.AREAS)
+    assert [i.titulo for g in nv.grupos_da_area(nv.AREA_WORKSPACE) for i in g.itens] == [
+        "Gestão de projetos",
+        "Painel industrial",
+    ]
+    assert [g.nome for g in nv.disciplinas()][:2] == ["Preparação do projeto", "Cargas e vento"]
     assert all(g.descricao and g.itens for g in nv.MENU)
     assert all(len(i.tarefa) <= 90 for i in nv.todos_os_itens())
     icones = [i.icone for i in nv.todos_os_itens()]
@@ -55,8 +67,26 @@ def test_submenus_ficam_juntos_e_nao_se_repetem():
         assert all(nomes) or nomes == [""], grupo.nome
     estrutura = next(g for g in nv.MENU if g.nome == "Estrutura metálica")
     assert [s for s, _ in estrutura.secoes()] == [nv.BARRAS, nv.LIGACOES, nv.COMPLEMENTOS]
-    mecanica = next(g for g in nv.MENU if g.nome == "Mecânica")
-    assert [s for s, _ in mecanica.secoes()] == [nv.PECAS, nv.TENSOES, nv.FLUIDOS, nv.TERMICA]
+    fluidos = next(g for g in nv.MENU if g.nome == "Fluidos e térmica")
+    assert [s for s, _ in fluidos.secoes()] == [nv.FLUIDOS, nv.TERMICA]
+
+
+def test_caminho_da_pagina_para_o_cabecalho():
+    assert nv.caminho_da_pagina("app_pages/inicio.py") == ("Workspace", "Visão geral")
+    assert nv.caminho_da_pagina("app_pages/gestao_projetos.py") == (
+        "Workspace",
+        "Gestão de projetos",
+    )
+    assert nv.caminho_da_pagina("app_pages/placa_de_base.py") == (
+        "Cálculos técnicos",
+        "Estrutura metálica",
+        "Placas de base",
+    )
+    assert nv.caminho_da_pagina("app_pages/configuracoes.py") == (
+        "Configurações",
+        "Configurações",
+    )
+    assert nv.caminho_da_pagina("app_pages/nao_existe.py") == ()
 
 
 def test_nomes_antigos_nao_sao_nome_de_outra_pagina():
@@ -83,6 +113,14 @@ def test_menu_lateral_mostra_os_submenus_e_a_busca_acha_o_nome_antigo():
     assert 'class="menu-secao">Ligações e bases<' in html
     busca = t.selectbox(key="menu_busca")
     assert any("Cálculo de peças" in o and "Assistente de cargas" in o for o in busca.options)
+    # A busca diz a categoria (o destino) no fim da opção.
+    assert any(
+        o.startswith("Placas de base ·") and o.endswith("— Estrutura metálica")
+        for o in busca.options
+    )
+    areas = " ".join(e.proto.body for e in t.get("html"))
+    for area in ("Workspace", "Cálculos técnicos", "Documentos", "Biblioteca técnica"):
+        assert f'class="menu-area">{area}<' in areas
 
 
 def test_titulo_da_pagina_vem_do_menu():

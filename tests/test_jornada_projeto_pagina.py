@@ -22,6 +22,8 @@ def test_modelo_de_plataforma_separa_verificacoes_essenciais():
 def _abrir() -> AppTest:
     teste = AppTest.from_file(APP, default_timeout=180).run()
     teste.switch_page("app_pages/gestao_projetos.py")
+    # O detalhe do projeto (onde ficam as etapas guiadas) é a vista "projeto" da Gestão.
+    teste.session_state["vista"] = "Projeto"
     teste.run()
     assert not teste.exception
     return teste

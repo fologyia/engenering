@@ -37,7 +37,7 @@ cabecalho_pagina(
     cor="orange",
     ajuda_modulo="Validação do projeto",
     acoes=(
-        ("app_pages/painel_industrial.py", "Painel", ":material/dashboard:"),
+        ("app_pages/painel_industrial.py", "Painel industrial", ":material/engineering:"),
         ("app_pages/central_relatorios.py", "Relatórios", ":material/description:"),
     ),
 )
@@ -124,8 +124,9 @@ with st.container(border=True):
         )
     st.page_link(
         "app_pages/gestao_projetos.py",
-        label="Mudar a situação em Fluxo e revisões",
+        label="Mudar a situação (aba Revisões do projeto)",
         icon=":material/arrow_forward:",
+        query_params={"vista": "Projeto", "aba": "revisoes"},
     )
 st.info(resultado["aviso"], icon=":material/info:")
 
@@ -283,12 +284,20 @@ if filtrados:
                 "secao": _secao,
                 "campo": achado["titulo"],
             }
-            st.switch_page(_destino)
+            # Na Gestão de projetos, as etapas guiadas ficam no detalhe do projeto (aba Cadastro).
+            st.switch_page(
+                _destino,
+                query_params=(
+                    {"vista": "Projeto", "aba": "cadastro"}
+                    if _destino == "app_pages/gestao_projetos.py"
+                    else None
+                ),
+            )
         existente = item_para_achado(projeto["checklist"], achado, achados=resultado["achados"])
         if achado["categoria"] in {"Checklist", "Prazos"}:
             st.caption(
                 ":material/checklist: Este achado aponta para um item que já está no checklist: "
-                "trate-o na aba Checklist de Gestão de projetos."
+                "trate-o no checklist (aba Tarefas do projeto, em Gestão de projetos)."
             )
         elif chave_estavel_achado(achado) in _ambiguas:
             st.warning(
@@ -379,6 +388,7 @@ with st.container(horizontal=True, horizontal_alignment="right"):
         "app_pages/gestao_projetos.py",
         label="Corrigir dados do projeto",
         icon=":material/edit_note:",
+        query_params={"vista": "Projeto", "aba": "cadastro"},
     )
     st.page_link("app_pages/casos_carga.py", label="Revisar cargas", icon=":material/layers:")
     st.page_link(

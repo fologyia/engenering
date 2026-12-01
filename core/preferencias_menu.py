@@ -1,4 +1,6 @@
-"""Páginas fixadas e recentes do menu, num arquivo ao lado do banco de projetos.
+"""Preferências da pessoa: páginas fixadas (favoritas), recentes e o nome usado na agenda.
+
+Ficam num arquivo ao lado do banco de projetos.
 
 Preferência de tela: se o arquivo não puder ser lido ou gravado, o menu segue sem ela. Sem Streamlit.
 """
@@ -58,4 +60,23 @@ def anotar_recente(pagina: str) -> None:
     dados = _ler()
     lista = [str(item) for item in dados.get("recentes") or [] if item != pagina]
     dados["recentes"] = [pagina, *lista][:_LIMITE_RECENTES]
+    _gravar(dados)
+
+
+def definir_fixados(paginas: list[str]) -> None:
+    """Troca a lista inteira de fixados (favoritos), na ordem dada e sem repetir."""
+    dados = _ler()
+    dados["fixados"] = list(dict.fromkeys(str(p) for p in paginas if str(p).strip()))
+    _gravar(dados)
+
+
+def nome_do_usuario() -> str:
+    """O nome com que a pessoa aparece como responsável nas tarefas (a agenda filtra por ele)."""
+    valor = _ler().get("nome_usuario")
+    return str(valor).strip() if isinstance(valor, str) else ""
+
+
+def definir_nome_do_usuario(nome: str) -> None:
+    dados = _ler()
+    dados["nome_usuario"] = str(nome or "").strip()
     _gravar(dados)

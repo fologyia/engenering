@@ -261,6 +261,7 @@ from core.project_carteira import (  # noqa: E402
 )
 from core.project_crud import (  # noqa: E402
     arquivar_projeto,
+    assinatura_da_carteira,
     carregar_projetos,
     criar_projeto,
     definir_projeto_ativo,
@@ -313,6 +314,7 @@ __all__ = [
     "VERSAO_ESQUEMA",
     "adicionar_registro_tecnico",
     "arquivar_projeto",
+    "assinatura_da_carteira",
     "caminho_banco_atual",
     "caminho_banco_padrao",
     "carregar_projetos",

@@ -97,7 +97,7 @@ def _botao_baixar_carteira(*, chave: str, rotulo: str = "Baixar meus projetos (J
         key=chave,
         help=(
             "Todos os projetos, com revisões e linha do tempo, num arquivo. Para trazê-los de "
-            "volta depois, use «Restaurar uma carteira exportada» no Painel dos projetos."
+            "volta depois, use «Restaurar uma carteira exportada» em Configurações → Dados e backup."
         ),
     )
 
@@ -115,7 +115,7 @@ def situacao_na_lateral() -> None:
         st.warning(f"**{estado.titulo}.** {corpo}", icon=":material/cloud_off:")
         _botao_baixar_carteira(chave="lateral_baixar_carteira")
         st.page_link(
-            "app_pages/painel_industrial.py",
+            "app_pages/configuracoes.py",
             label="Como guardar os projetos",
             icon=":material/help:",
         )

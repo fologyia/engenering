@@ -3,11 +3,14 @@
 A abertura sem exceção de cada página — com e sem projeto — fica em
 ``test_paginas_carregam``. Aqui o banco temporário recebe o projeto cheio da
 fixture ``banco_com_projeto`` (``conftest.py``) e os testes conferem o que
-as páginas *mostram*: métricas, alertas, semeadura do checklist e backup.
+as páginas *mostram*: a carteira e o detalhe da Gestão de projetos, a
+semeadura do checklist, o backup (agora em Configurações) e a proteção contra
+duas abas gravando por cima uma da outra.
 """
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -20,34 +23,50 @@ RAIZ = Path(__file__).resolve().parent.parent
 APP = str(RAIZ / "app.py")
 
 
-def test_pagina_de_projetos_mostra_as_leituras_de_gestao(banco_com_projeto):
+def _abrir(pagina: str, **estado) -> AppTest:
     teste = AppTest.from_file(APP, default_timeout=180)
     teste.run()
-    teste.switch_page("app_pages/gestao_projetos.py")
+    teste.switch_page(pagina)
+    for chave, valor in estado.items():
+        teste.session_state[chave] = valor
     teste.run()
-    assert not teste.exception
-    rotulos = {metrica.label for metrica in teste.metric}
-    assert {"Situação", "Prazos vencidos", "Bloqueios"} <= rotulos
-    vencidos = next(metrica for metrica in teste.metric if metrica.label == "Prazos vencidos")
-    assert str(vencidos.value) == "1"
+    assert not teste.exception, [str(e.value) for e in teste.exception]
+    return teste
+
+
+def _metricas(teste: AppTest) -> dict[str, str]:
+    """Rótulo sem o ícone (``:material/...:``) → valor."""
+    return {
+        re.sub(r":[a-z]+\[[^\]]*\]|:material/[a-z_]+:", "", m.label).strip(): str(m.value)
+        for m in teste.metric
+    }
+
+
+def test_detalhe_do_projeto_mostra_as_leituras_de_gestao(banco_com_projeto):
+    teste = _abrir("app_pages/gestao_projetos.py", vista="Projeto")
+    metricas = _metricas(teste)
+    assert {"Progresso físico", "Consumo de horas", "Desvio de horas"} <= set(metricas)
+    # Sem tarefas com peso e sem percentual manual, o progresso não é inventado.
+    assert metricas["Progresso físico"] == "Não definido"
+    assert metricas["Vencidos"] == "1"  # checklist, agora embaixo das tarefas
     textos = " ".join(str(item.value) for item in teste.markdown)
     assert "Próximos passos sugeridos" in textos
+    assert "PRJ-2026-014 · Suporte do transportador CV-204" in textos
     assert "Comparar revisões" in " ".join(str(item.value) for item in teste.subheader)
 
 
-def test_painel_lista_o_projeto_e_seus_alertas(banco_com_projeto):
-    teste = AppTest.from_file(APP, default_timeout=180)
-    teste.run()
-    teste.switch_page("app_pages/painel_industrial.py")
-    teste.run()
-    assert not teste.exception
-    rotulos = {metrica.label for metrica in teste.metric}
-    assert {"Projetos", "Vencidos", "Desatualizados"} <= rotulos
-    projetos = next(metrica for metrica in teste.metric if metrica.label == "Projetos")
-    assert str(projetos.value) == "1"
+def test_carteira_lista_o_projeto_e_seus_alertas(banco_com_projeto):
+    teste = _abrir("app_pages/gestao_projetos.py")
+    metricas = _metricas(teste)
+    assert metricas["Total de projetos"] == "1"
+    assert metricas["Em execução"] == "1"
+    assert metricas["Atrasados"] == "0"  # sem prazo no planejamento, não há atraso
+    tabela = teste.dataframe[0].value
+    assert tabela["Código"].tolist() == ["PRJ-2026-014"]
+    assert tabela["Ativo"].tolist() == [True]
     textos = " ".join(str(item.value) for item in teste.markdown)
-    assert "PRJ-2026-014" in textos
-    assert "prazo(s) vencido(s)" in textos
+    assert "Atenção imediata" in textos
+    assert "prazo(s) vencido(s) no checklist" in textos
 
 
 @pytest.fixture
@@ -65,15 +84,11 @@ def banco_com_projeto_vazio(tmp_path, monkeypatch):
     return projeto["id"]
 
 
-def test_aba_checklist_semeia_o_modelo_do_tipo_do_projeto(banco_com_projeto_vazio):
+def test_checklist_semeia_o_modelo_do_tipo_do_projeto(banco_com_projeto_vazio):
     from core.checklist_templates import obter_modelo
     from core.project_store import historico_eventos, obter_projeto
 
-    teste = AppTest.from_file(APP, default_timeout=180)
-    teste.run()
-    teste.switch_page("app_pages/gestao_projetos.py")
-    teste.run()
-    assert not teste.exception
+    teste = _abrir("app_pages/gestao_projetos.py", vista="Projeto")
 
     modelo = obter_modelo("estrutura_metalica")
     botao = next(
@@ -104,8 +119,8 @@ def test_aba_checklist_semeia_o_modelo_do_tipo_do_projeto(banco_com_projeto_vazi
     )
 
 
-def test_painel_gera_backup_do_banco_em_uso(banco_com_projeto):
-    """O botão do painel grava um backup íntegro ao lado do banco *em uso*.
+def test_configuracoes_gera_backup_do_banco_em_uso(banco_com_projeto):
+    """O botão grava um backup íntegro ao lado do banco *em uso*.
 
     Em uso = o banco temporário deste teste, e não o do usuário: se a página
     lesse o caminho na importação em vez de na chamada, o backup iria parar
@@ -113,11 +128,7 @@ def test_painel_gera_backup_do_banco_em_uso(banco_com_projeto):
     """
     from core.project_store import listar_backups, listar_projetos, pasta_backups
 
-    teste = AppTest.from_file(APP, default_timeout=180)
-    teste.run()
-    teste.switch_page("app_pages/painel_industrial.py")
-    teste.run()
-    assert not teste.exception
+    teste = _abrir("app_pages/configuracoes.py")
     assert listar_backups() == []
 
     botao = next(item for item in teste.button if item.label == "Gerar backup do banco")
@@ -146,12 +157,7 @@ def test_duas_abas_no_mesmo_projeto_a_segunda_gravacao_e_avisada_e_nao_sobrescre
     from core.project_store import obter_projeto_ativo
 
     def abrir_projetos() -> AppTest:
-        teste = AppTest.from_file(APP, default_timeout=180)
-        teste.run()
-        teste.switch_page("app_pages/gestao_projetos.py")
-        teste.run()
-        assert not teste.exception
-        return teste
+        return _abrir("app_pages/gestao_projetos.py", vista="Projeto")
 
     def salvar_essencial(teste: AppTest, descricao: str) -> None:
         campo = next(item for item in teste.text_area if item.label.startswith("Descrição"))

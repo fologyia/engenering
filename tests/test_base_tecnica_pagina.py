@@ -352,8 +352,9 @@ def test_todo_botao_de_ajuda_das_paginas_aponta_para_um_capitulo_do_guia():
             assert alvo in capitulos, (pagina.name, alvo)
 
 
-def test_pagina_inicial_mostra_o_caminho_do_projeto(banco_com_projeto):
-    t = abrir("app_pages/inicio.py")
+def test_painel_industrial_mostra_o_caminho_do_projeto(banco_com_projeto):
+    # O caminho do projeto saiu da Visão geral (redesign rev. 01) e fica no Painel industrial.
+    t = abrir("app_pages/painel_industrial.py")
     assert "Caminho do projeto" in [s.value for s in t.subheader]
     destinos = {p.proto.page for p in t.get("page_link") if p.proto.label == "Abrir"}
     assert {
@@ -363,7 +364,8 @@ def test_pagina_inicial_mostra_o_caminho_do_projeto(banco_com_projeto):
         "esforcos_modelo",
         "central_relatorios",
     } <= destinos
-    opcoes = t.selectbox(key="inicio_tarefa").options
+    # A rota rápida por tarefa agora é a busca global da barra lateral.
+    opcoes = t.selectbox(key="menu_busca").options
     assert any("plano de cargas" in o.lower() for o in opcoes)
 
 

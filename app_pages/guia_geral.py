@@ -72,7 +72,8 @@ st.info(
 
 opcoes = [
     "Comece aqui",
-    "Painel dos projetos",
+    "Gestão de projetos",
+    "Painel industrial",
     "Projetos",
     "Base técnica do projeto",
     "Cargas do esqueleto",
@@ -120,6 +121,8 @@ opcoes = [
     "Barras, treliças e pórticos",
 ]
 solicitado = st.query_params.get("modulo", "Comece aqui")
+# Nomes antigos de seções do guia (links e endereços guardados continuam valendo).
+solicitado = {"Painel dos projetos": "Gestão de projetos"}.get(solicitado, solicitado)
 if solicitado not in opcoes:
     solicitado = "Comece aqui"
 with st.container(border=True):
@@ -160,8 +163,8 @@ if modulo == "Comece aqui":
         [
             [
                 "Tenho vários projetos e quero saber o que está travado ou vencido",
-                "Painel dos projetos",
-                "Ler a carteira inteira e escolher por onde atacar",
+                "Gestão de projetos",
+                "Ler a carteira inteira, as tarefas e os prazos e escolher por onde atacar",
             ],
             [
                 "Quero guardar dados, cálculos e revisões entre sessões",
@@ -395,49 +398,100 @@ if modulo == "Comece aqui":
     )
 
 
-elif modulo == "Painel dos projetos":
-    st.header("Painel da carteira de projetos")
+elif modulo == "Gestão de projetos":
+    st.header("Gestão de projetos: carteira, tarefas e planejamento")
     st.write(
-        "O painel lê todos os projetos do banco local e resume cada um numa linha comparável: "
-        "situação, prontidão, bloqueios, pendências, avanço do checklist, prazos vencidos e "
-        "cálculos desatualizados. É a pergunta inversa da página de projetos — não *o que falta "
-        "neste projeto*, mas *quais projetos precisam de mim hoje*."
+        "A página tem duas visões. A **Carteira de projetos** responde *quais projetos precisam "
+        "de mim hoje*; o **Projeto ativo** é a área de trabalho de um projeto, com as abas Resumo, "
+        "Tarefas, Cálculos, Documentos, Revisões e Cadastro."
     )
     mostrar_tabela_campos(
         [
             [
-                "Com bloqueio",
-                "Projetos com ao menos um bloqueio na validação",
-                "Regras da Validação do projeto",
+                "Total, em execução, atrasados, concluídos",
+                "Projetos do filtro atual (nunca tarefas)",
+                "Situação do projeto e prazo do planejamento",
             ],
             [
-                "Prazos vencidos",
-                "Itens de checklist abertos com prazo anterior a hoje",
-                "Prazo gravado como data no checklist",
+                "Atrasado",
+                "Prazo do planejamento anterior a hoje, projeto em elaboração ou verificação",
+                "Editar planejamento, no detalhe do projeto",
             ],
             [
-                "Cálculos desatualizados",
-                "Registros cujas fontes (material, caso de carga, critério, origem) mudaram",
-                "Grafo de dependências dos registros",
+                "Progresso físico",
+                "Pesos das tarefas concluídas / pesos planejados; sem pesos, o percentual manual",
+                "Peso de cada tarefa ou progresso manual do planejamento",
             ],
-            ["Parado (dias)", "Dias desde o último salvamento", "Linha do tempo do projeto"],
+            [
+                "Consumo e desvio de horas",
+                "Realizadas / previstas e realizadas − previstas",
+                "Horas previstas (planejamento ou tarefas) e horas apontadas nas tarefas",
+            ],
+            [
+                "Pendência crítica",
+                "Cálculo que não atende ou desatualizado, checklist vencido, tarefa atrasada",
+                "Registros técnicos, checklist e tarefas",
+            ],
         ]
     )
     st.subheader("Como usar")
     st.markdown(
         """
-        1. Leia o bloco **Atenção imediata**: são os projetos com resultado que não atende, bloqueio, prazo vencido ou cálculo desatualizado.
-        2. Filtre por situação ou cliente e use a busca por código, TAG ou responsável.
-        3. Em **Prazos vencidos e da semana**, cobre os responsáveis — a tabela junta todos os projetos.
-        4. Escolha um projeto em **Próximos passos** para ver a ordem de trabalho sugerida e abri-lo como ativo.
-        5. Baixe a carteira em CSV para reuniões de acompanhamento.
+        1. Na **Carteira**, filtre por texto, disciplina, responsável, situação, prioridade e
+           recorte (atrasados, pendências, prazo em 30 dias, sem prazo). O filtro vale para a Lista,
+           o Kanban, o Cronograma e Minha equipe, e fica no endereço da página.
+        2. Selecione uma linha da lista para **Abrir**, **Arquivar** (com confirmação) ou
+           **Reabrir** o projeto. Exporte a lista em CSV para reuniões.
+        3. No projeto, use **Editar planejamento** (disciplina, prioridade, início, prazo, horas
+           previstas, progresso manual) e cadastre as **Tarefas** com responsável, prazo, horas e
+           peso. No Kanban, a caixa *Situação* do cartão muda a tarefa de coluna e grava na hora.
+        4. A aba **Cálculos** mostra o estado de cada verificação (atendido, não atendido,
+           desatualizado…) antes da lista de registros; **Revisões** guarda o fluxo de situação
+           com portões e o histórico.
         """
     )
     st.info(
-        "Índice documental e prontidão medem preenchimento e rastreabilidade no aplicativo. "
-        "Não certificam conformidade nem substituem a aprovação de engenharia."
+        "Índice documental, prontidão e progresso medem preenchimento, rastreabilidade e "
+        "andamento. Não certificam conformidade nem substituem a aprovação de engenharia.",
+        icon=":material/info:",
     )
-    link_modulo("app_pages/painel_industrial.py", "Abrir painel industrial")
+    link_modulo("app_pages/gestao_projetos.py", "Abrir a Gestão de projetos")
+
+
+elif modulo == "Painel industrial":
+    st.header("Painel industrial: a central técnica")
+    st.write(
+        "As ferramentas de cálculo organizadas por disciplina (as mesmas do menu *Cálculos "
+        "técnicos*), a retomada da última análise do projeto ativo e o estado de integridade "
+        "técnica de cada verificação registrada."
+    )
+    mostrar_tabela_campos(
+        [
+            ["Atendido", "Veredito favorável, fontes atuais e utilização ≤ 100 %", "Registro"],
+            [
+                "Não atendido",
+                "O módulo reprovou, utilização > 100 % ou fator abaixo do mínimo",
+                "Registro",
+            ],
+            ["Desatualizado", "Uma fonte do cálculo mudou depois do registro", "Dependências"],
+            ["Dados insuficientes", "Registro sem resultado numérico nem veredito", "Registro"],
+            ["Não verificado", "Registro pendente ou item do escopo sem cálculo ligado", "Escopo"],
+            ["Não aplicável", "Cálculo sem critério de aceitação (vento, cargas…)", "Registro"],
+            ["Erro de execução", "Número inválido no resultado ou erro do módulo", "Registro"],
+        ]
+    )
+    st.markdown(
+        """
+        - A consolidação nunca mostra *atendido* se houver falha, erro, cálculo desatualizado ou
+          item sem verificação; a **aprovação formal** (situação Emitido com aprovador) aparece
+          separada.
+        - Utilização a partir de 85 % aparece em âmbar só como aviso: o resultado técnico é o do
+          módulo. Nenhuma equação, fator ou critério é recalculado aqui.
+        - **Continuar** abre o módulo do cálculo. Os valores digitados na sessão continuam nos
+          campos; as entradas gravadas ficam no registro (Gestão de projetos → Cálculos).
+        """
+    )
+    link_modulo("app_pages/painel_industrial.py", "Abrir o Painel industrial")
 
 
 elif modulo == "Projetos":
@@ -446,7 +500,7 @@ elif modulo == "Projetos":
         "Use esta área como a pasta-mestre do trabalho. O projeto fica salvo em banco local "
         "mesmo depois de fechar o navegador, e cada cálculo pode ser registrado nele. Na versão web "
         "(Streamlit Cloud) o disco do servidor é apagado quando o aplicativo reinicia: baixe a "
-        "carteira ao terminar ou ligue o espelho no GitHub (Painel dos projetos → Dados e backup)."
+        "carteira ao terminar ou ligue o espelho no GitHub (Configurações → Dados e backup)."
     )
     mostrar_tabela_campos(
         [
@@ -558,7 +612,7 @@ elif modulo == "Projetos":
         ),
         hide_index=True,
     )
-    link_modulo("app_pages/gestao_projetos.py", "Abrir projetos permanentes")
+    link_modulo("app_pages/gestao_projetos.py", "Abrir a Gestão de projetos")
 
 
 elif modulo == "Casos de carga":

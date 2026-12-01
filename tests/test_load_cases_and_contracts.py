@@ -97,16 +97,21 @@ def test_registro_tecnico_resolve_modulo_assina_e_detecta_alteracao():
 
 
 def test_catalogo_de_modulos_governa_grupos_de_navegacao():
-    mecanica = listar_modulos(grupo="Mecânica")
-    assert [item.id for item in mecanica] == [
-        "analise_estatica",
+    # O antigo grupo "Mecânica" virou três disciplinas (Especificação de redesign, rev. 01).
+    assert listar_modulos(grupo="Mecânica") == []
+    assert [item.id for item in listar_modulos(grupo="Elementos de máquinas")] == [
         "vigas_eixos",
-        "analise_fadiga",
-        "circulo_mohr",
         "ajustes_e_tolerancias",
         "montador_formulas",
-        "analise_sensibilidade",
         "assistente_cargas",
+    ]
+    assert [item.id for item in listar_modulos(grupo="Análises avançadas")] == [
+        "analise_estatica",
+        "analise_fadiga",
+        "circulo_mohr",
+        "analise_sensibilidade",
+    ]
+    assert [item.id for item in listar_modulos(grupo="Fluidos e térmica")] == [
         "montador_fluidos",
         "rede_de_tubos",
         "tanques_e_linhas",

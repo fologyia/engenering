@@ -305,6 +305,7 @@ files = [
     "core/verificacao.py",
     "core/wind_load.py",
     "core/placa_flexivel.py",
+    "core/navegacao.py",
 ]
 # Fora da lista acima ainda faltam anotações; a interface (app_pages) não é
 # verificada de propósito, porque o Streamlit devolve Any em quase tudo e o

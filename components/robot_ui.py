@@ -723,6 +723,7 @@ def _relatorio(projeto: Mapping[str, Any], modelo: Mapping[str, Any], chave: str
             "app_pages/gestao_projetos.py",
             label="Cadastrar documento de entrada",
             icon=":material/description:",
+            query_params={"vista": "Projeto", "aba": "documentos"},
         )
         if st.button("Salvar referência", disabled=opcoes[i] == atual, icon=":material/link:"):
             _gravar(

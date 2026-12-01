@@ -1,4 +1,14 @@
-"""Sistema permanente de projetos industriais."""
+"""Gestão de projetos: carteira, tarefas, planejamento, equipe, entregáveis e o detalhe de cada um.
+
+Duas visões na mesma rota (``?vista=Carteira``, o padrão, ou ``?vista=Projeto``):
+
+* **Carteira** (padrão): indicadores, filtros combináveis e os modos Lista, Kanban, Cronograma e
+  Minha equipe, todos sobre os mesmos registros (``components/carteira_ui.py``);
+* **Projeto ativo**: a área de trabalho do projeto, com as abas Resumo, Tarefas, Cálculos,
+  Documentos, Revisões e Cadastro. O conteúdo das abas antigas (dados e base, critérios, escopo,
+  normas, documentos, registros, checklist, fluxo e administração) continua o mesmo, só mudou de
+  lugar.
+"""
 
 from __future__ import annotations
 
@@ -11,6 +21,8 @@ import pandas as pd
 import streamlit as st
 
 from components.armazenamento_ui import aviso_de_armazenamento
+from components.carteira_ui import renderizar_carteira
+from components.integridade_ui import consolidacao, tabela_de_verificacoes
 from components.jornada_projeto_ui import renderizar_jornada
 from components.project_tools import (
     contexto_sessao_projeto,
@@ -19,21 +31,38 @@ from components.project_tools import (
     sincronizar_projeto_ativo,
     tratar_conflito_de_gravacao,
 )
+from components.projeto_dialogos import (
+    dialogo_arquivar,
+    dialogo_novo_projeto,
+    dialogo_planejamento,
+    modelos_disponiveis,
+    mostrar_aviso_de_gravacao,
+    tipos_com_atual,
+)
 from components.robustez import secao_protegida
-from components.ui import cabecalho_pagina
+from components.tarefas_ui import indicadores_de_desempenho, renderizar_tarefas
+from components.workspace_ui import (
+    PRIORIDADE,
+    VISTA_CARTEIRA,
+    VISTA_PROJETO,
+    cabecalho_workspace,
+    dados_da_carteira,
+    data_curta,
+    estado_vazio,
+    selo,
+    selo_situacao,
+)
+from core import planejamento as pl
 from core.armazenamento import texto_de_confirmacao
 from core.checklist_templates import (
     ARQUIVO_USUARIO as ARQUIVO_MODELOS_USUARIO,
 )
 from core.checklist_templates import (
-    ModeloChecklist,
-    ModeloChecklistErro,
     aplicar_modelo,
     itens_ja_aplicados,
-    listar_modelos,
     modelo_para_tipo,
-    tipos_de_projeto,
 )
+from core.integridade_tecnica import integridade_do_projeto
 from core.project_checklist import (
     ESTADOS_CHECKLIST,
     interpretar_prazo,
@@ -59,7 +88,6 @@ from core.project_store import (
     adicionar_registro_tecnico,
     arquivar_projeto,
     criar_item,
-    criar_projeto,
     definir_projeto_ativo,
     duplicar_projeto,
     excluir_projeto,
@@ -67,7 +95,6 @@ from core.project_store import (
     historico_eventos,
     historico_revisoes,
     importar_projeto,
-    listar_projetos,
     obter_revisao,
     restaurar_revisao,
     salvar_projeto,
@@ -88,20 +115,39 @@ from core.project_workflow import (
 )
 
 st.set_page_config(
-    page_title="Projetos",
+    page_title="Gestão de projetos",
     page_icon=":material/folder_managed:",
     layout="wide",
 )
 
-cabecalho_pagina(
-    "Gestão de projetos industriais",
-    "Banco permanente para base de projeto, critérios, equipamentos, documentos, normas, cálculos, pendências e revisões.",
-    categoria="GESTÃO INDUSTRIAL",
-    icone=":material/folder_managed:",
-    cor="blue",
-    ajuda_modulo="Projetos",
-    acoes=(("app_pages/painel_industrial.py", "Painel da carteira", ":material/dashboard:"),),
+sincronizar_projeto_ativo()
+mostrar_aviso_de_gravacao()
+cabecalho_workspace(
+    "Gestão de projetos",
+    "Carteira, tarefas, planejamento, equipe e entregáveis.",
+    chave="gestao",
+    acao=("Novo projeto", ":material/add:", dialogo_novo_projeto),
+    ajuda_modulo="Gestão de projetos",
+    notificacoes=dados_da_carteira()["notificacoes"],
 )
+aviso_de_armazenamento()
+ativo_contexto = st.session_state.get("projeto_ativo")
+# O rótulo é o valor gravado no endereço (``?vista=Projeto``): precisa ser fixo, sem o código.
+vista = st.segmented_control(
+    "Visão",
+    (VISTA_CARTEIRA, VISTA_PROJETO),
+    default=VISTA_CARTEIRA,
+    required=True,
+    key="vista",
+    bind="query-params",
+    label_visibility="collapsed",
+    help="Carteira: todos os projetos. Projeto: a área de trabalho do projeto ativo "
+    "(o da barra lateral).",
+)
+if vista != VISTA_PROJETO:
+    with secao_protegida("carteira"):
+        renderizar_carteira(ativo_id=str((ativo_contexto or {}).get("id") or ""))
+    st.stop()
 
 
 ICONE_SEVERIDADE = {
@@ -254,175 +300,21 @@ def _numero_ou_none(valor: Any) -> float | None:
         return None
 
 
-def _modelos_disponiveis() -> tuple[list[ModeloChecklist], str]:
-    """Catálogo de modelos e, se o arquivo do usuário estiver quebrado, o erro.
+# Catálogo de modelos de checklist e tipos de projeto (components/projeto_dialogos.py).
+_modelos_disponiveis = modelos_disponiveis
+_tipos_com_atual = tipos_com_atual
 
-    Um JSON malformado em ``data/modelos_checklist_usuario.json`` não pode
-    derrubar a página de projetos inteira: a lista fica vazia e a mensagem
-    aparece onde o modelo seria usado.
-    """
-    try:
-        return listar_modelos(), ""
-    except ModeloChecklistErro as erro:
-        return [], str(erro)
-
-
-def _tipos_com_atual(tipo_atual: str) -> list[str]:
-    """Tipos do catálogo, mantendo o tipo já gravado mesmo que não tenha modelo."""
-    try:
-        tipos = tipos_de_projeto()
-    except ModeloChecklistErro:
-        tipos = ["Projeto industrial"]
-    if tipo_atual and tipo_atual not in tipos:
-        tipos.append(tipo_atual)
-    return tipos
-
-
-def _semear_checklist(projeto: Mapping[str, Any], modelo: ModeloChecklist) -> dict[str, Any]:
-    documento, novos, _ = aplicar_modelo(projeto, modelo)
-    with tratar_conflito_de_gravacao():
-        return salvar_projeto(
-            documento,
-            motivo=f"Checklist semeado do modelo {modelo.nome} ({len(novos)} item(ns))",
-        )
-
-
-@st.dialog("Novo projeto industrial")
-def _dialogo_novo_projeto() -> None:
-    # Só os três campos que bloqueiam a emissão. A versão anterior pedia
-    # cliente, unidade, área e TAG — que são pendências — e NÃO pedia o
-    # objetivo, que é bloqueio: o projeto nascia travado e sem dizer por quê.
-    st.caption(
-        "Comece com nome, código e objetivo. São necessários para a liberação do projeto; "
-        "um memorial de rascunho poderá ser gerado antes de concluir a validação. "
-        "Depois de criar, ainda faltarão o escopo físico, a matriz normativa "
-        "e o primeiro cálculo registrado — o painel da aba **Dados e base** "
-        "mostra o que falta e onde resolver."
-    )
-    # O tipo fica fora do formulário para a prévia do modelo reagir à escolha.
-    modelos, erro_modelos = _modelos_disponiveis()
-    tipo = st.selectbox(
-        "Tipo de projeto",
-        _tipos_com_atual(""),
-        help="Define o modelo de checklist semeado no projeto. Pode ser trocado depois em Identificação.",
-    )
-    modelo_sugerido = next(
-        (m for m in modelos if m.tipo_projeto.casefold() == tipo.casefold()), None
-    )
-    if modelo_sugerido is None:
-        modelo_sugerido = next((m for m in modelos if m.id == "generico"), None)
-    if erro_modelos:
-        st.error(erro_modelos)
-    if modelo_sugerido is not None:
-        semear = st.checkbox(
-            f"Criar checklist com o modelo **{modelo_sugerido.nome}** "
-            f"({len(modelo_sugerido.itens)} itens)",
-            value=True,
-            help=modelo_sugerido.descricao or None,
-        )
-        if semear:
-            with st.expander("Ver verificações que serão adicionadas"):
-                st.caption(
-                    "Os itens entram abertos. Revise a aplicabilidade, as referências e os "
-                    "critérios de cada projeto antes de concluir a verificação."
-                )
-                for item_modelo in modelo_sugerido.itens:
-                    st.markdown(f"- **{item_modelo.categoria or 'Projeto'}:** {item_modelo.item}")
-    else:
-        semear = False
-    with st.form("form_novo_projeto", border=False):
-        nome = st.text_input("Nome do projeto *", placeholder="Adequação do transportador CV-204")
-        codigo = st.text_input("Código *", placeholder="PRJ-2026-014")
-        objetivo = st.text_area(
-            "Objetivo e resultado esperado *",
-            placeholder=(
-                "Verificar a estrutura de suporte para a nova carga de 12 t e "
-                "emitir memorial para aprovação."
-            ),
-            height=90,
-        )
-        enviar = st.form_submit_button(
-            "Criar e abrir", type="primary", icon=":material/create_new_folder:"
-        )
-    if enviar:
-        faltando = [
-            rotulo
-            for rotulo, valor in (
-                ("nome", nome),
-                ("código", codigo),
-                ("objetivo", objetivo),
-            )
-            if not str(valor).strip()
-        ]
-        if faltando:
-            st.error(
-                "Preencha " + ", ".join(faltando) + " para o projeto não nascer bloqueado.",
-                icon=":material/error:",
-            )
-            return
-        try:
-            projeto = criar_projeto(nome, codigo=codigo, objetivo=objetivo, tipo_projeto=tipo)
-            if semear and modelo_sugerido is not None:
-                projeto = _semear_checklist(projeto, modelo_sugerido)
-        except ProjetoPersistenciaErro as erro:
-            st.error(str(erro))
-            return
-        st.session_state["projeto_ativo"] = contexto_sessao_projeto(projeto)
-        st.rerun()
-
-
-if st.session_state.pop("abrir_criacao_projeto", False):
-    _dialogo_novo_projeto()
-
-sincronizar_projeto_ativo()
-aviso_de_armazenamento()
-mostrar_arquivados = st.toggle("Mostrar projetos arquivados", value=False)
-projetos = listar_projetos(incluir_arquivados=mostrar_arquivados)
-ativo_contexto = st.session_state.get("projeto_ativo")
-
-with st.expander("Trocar ou criar projeto", expanded=not bool(ativo_contexto)):
-    topo1, topo2 = st.columns([4, 1])
-    with topo1:
-        opcoes = {
-            item[
-                "id"
-            ]: f"{item['codigo']} · {item['nome']} · Rev. {item['revisao']:02d} · {item['status']}"
-            for item in projetos
-        }
-        ids = list(opcoes)
-        indice = (
-            ids.index(ativo_contexto["id"])
-            if ativo_contexto and ativo_contexto.get("id") in ids
-            else 0
-        )
-        selecionado = st.selectbox(
-            "Projeto do banco",
-            ids,
-            index=indice if ids else None,
-            format_func=lambda item: opcoes.get(item, "Nenhum projeto cadastrado"),
-            placeholder="Nenhum projeto cadastrado",
-        )
-    with topo2:
-        st.write("")
-        st.write("")
-        if st.button("Novo projeto", icon=":material/add:", type="primary", width="stretch"):
-            _dialogo_novo_projeto()
-    if selecionado and (not ativo_contexto or selecionado != ativo_contexto.get("id")):
-        if st.button("Abrir como projeto ativo", icon=":material/folder_open:"):
-            definir_projeto_ativo(selecionado)
-            st.rerun()
 
 if not ativo_contexto:
-    st.info(
-        "Crie um projeto ou selecione um projeto do banco. Os cálculos registrados pelos módulos "
-        "serão vinculados ao projeto ativo."
+    estado_vazio(
+        "Nenhum projeto aberto",
+        "Escolha um projeto na carteira (selecione a linha e use Abrir projeto), crie um novo "
+        "com Novo projeto ou importe um projeto exportado pelo aplicativo.",
+        pagina="app_pages/gestao_projetos.py",
+        rotulo="Ver a carteira",
+        icone=":material/folder_managed:",
     )
-    st.page_link(
-        "app_pages/painel_industrial.py",
-        label="Ver a carteira inteira no Painel dos projetos",
-        icon=":material/dashboard:",
-    )
-    arquivo = st.file_uploader("Ou importe um projeto exportado pelo aplicativo", type=["json"])
+    arquivo = st.file_uploader("Importar um projeto exportado (JSON)", type=["json"])
     if arquivo and st.button("Importar projeto", icon=":material/upload:"):
         try:
             importar_projeto(arquivo.getvalue())
@@ -434,67 +326,130 @@ if not ativo_contexto:
 projeto = obter_projeto_para_edicao(ativo_contexto["id"])
 if projeto is None:
     definir_projeto_ativo(None)
-    st.error("O projeto ativo não foi encontrado. Selecione outro projeto.")
+    st.error("O projeto ativo não foi encontrado. Selecione outro projeto na carteira.")
     st.stop()
 
 validacao = validar_projeto(projeto)
 resumo = resumir_projeto(projeto, validacao=validacao)
-renderizar_jornada(projeto, validacao, resumo, _salvar)
-st.divider()
-with st.expander("Indicadores e ferramentas do projeto", expanded=False):
-    st.caption(
-        "O índice documental mede preenchimento e rastreabilidade, não aprovação de engenharia."
-    )
-    indicadores = st.container()
-with indicadores:
-    c1, c2, c3, c4, c5 = st.columns([2, 1, 1, 1, 1])
-    c1.metric("Situação", projeto["status"], help=validacao["prontidao"])
-    c2.metric("Revisão", f"{int(projeto['revisao']):02d}")
-    c3.metric("Índice documental", f"{validacao['indice_documental']}%", help=validacao["aviso"])
-    c4.metric("Bloqueios", validacao["contagens"]["Bloqueio"])
-    c5.metric(
-        "Prazos vencidos",
-        resumo["checklist_vencidos"],
-        help="Itens do checklist abertos com prazo anterior a hoje.",
-    )
-
-with st.container(horizontal=True):
-    st.page_link(
-        "app_pages/central_validacao.py", label="Validação do projeto", icon=":material/fact_check:"
-    )
-    st.page_link(
-        "app_pages/central_relatorios.py",
-        label="Memorial de cálculo",
-        icon=":material/description:",
-    )
-    st.page_link("app_pages/casos_carga.py", label="Casos de carga", icon=":material/layers:")
-    st.page_link(
-        "app_pages/materiais_tecnicos.py", label="Materiais do projeto", icon=":material/science:"
-    )
-    pacote = exportar_projeto(projeto["id"])
-    st.download_button(
-        "Exportar projeto",
-        data=pacote,
-        file_name=f"{projeto['codigo']}_projeto.json".replace("/", "-"),
-        mime="application/json",
-        icon=":material/download:",
-    )
-
-edicao_detalhada = st.expander("Edição detalhada, revisões e administração", expanded=False)
-abas = edicao_detalhada.tabs(
-    [
-        "Visão geral",
-        "Dados e base",
-        "Critérios",
-        "Escopo físico",
-        "Normas",
-        "Documentos",
-        "Registros técnicos",
-        "Checklist",
-        "Fluxo e revisões",
-        "Administração",
-    ]
+plano = pl.planejamento_do_projeto(projeto)
+situacao_prazo_projeto = pl.situacao_do_prazo(
+    plano["prazo"], encerrado=projeto["status"] not in pl.SITUACOES_ABERTAS
 )
+
+# ------------------------------------------------------------ cabeçalho do projeto
+with st.container(border=True):
+    with st.container(horizontal=True, vertical_alignment="center"):
+        st.markdown(f"### {projeto['codigo']} · {projeto['nome']}")
+        selo_situacao(situacao_atual(projeto))
+        selo(f"Rev. {int(projeto['revisao']):02d}", "gray", ":material/history:")
+        if plano["prioridade"]:
+            cor_prioridade, icone_prioridade = PRIORIDADE[plano["prioridade"]]
+            selo(f"Prioridade {plano['prioridade'].lower()}", cor_prioridade, icone_prioridade)
+        if plano["prazo"]:
+            vencido = situacao_prazo_projeto["situacao"] == pl.PRAZO_VENCIDO
+            selo(
+                f"Prazo {data_curta(plano['prazo'])}" + (" · vencido" if vencido else ""),
+                "red" if vencido else "blue",
+                ":material/event:",
+            )
+        else:
+            selo("Sem prazo", "gray", ":material/event_busy:")
+    st.caption(
+        " · ".join(
+            parte
+            for parte in (
+                projeto.get("cliente"),
+                projeto.get("area"),
+                plano["disciplina"],
+                f"Responsável: {projeto.get('responsavel')}" if projeto.get("responsavel") else "",
+                f"Projetistas: {plano['projetistas']}" if plano["projetistas"] else "",
+            )
+            if parte
+        )
+        or "Cliente, área e responsáveis ainda não preenchidos (aba Cadastro)."
+    )
+    with st.container(horizontal=True):
+        if st.button("Editar planejamento", icon=":material/edit_calendar:", key="gp_planejamento"):
+            dialogo_planejamento(projeto["id"])
+        st.page_link(
+            "app_pages/central_validacao.py",
+            label="Validação do projeto",
+            icon=":material/fact_check:",
+        )
+        st.page_link(
+            "app_pages/central_relatorios.py",
+            label="Memorial de cálculo",
+            icon=":material/description:",
+        )
+        st.page_link("app_pages/casos_carga.py", label="Casos de carga", icon=":material/layers:")
+        st.page_link(
+            "app_pages/materiais_tecnicos.py",
+            label="Materiais do projeto",
+            icon=":material/science:",
+        )
+        pacote = exportar_projeto(projeto["id"])
+        st.download_button(
+            "Exportar projeto",
+            data=pacote,
+            file_name=f"{projeto['codigo']}_projeto.json".replace("/", "-"),
+            mime="application/json",
+            icon=":material/download:",
+        )
+        if projeto["status"] != ARQUIVADO and st.button(
+            "Arquivar", icon=":material/inventory_2:", key="gp_detalhe_arquivar"
+        ):
+            dialogo_arquivar(projeto["id"], f"{projeto['codigo']} · {projeto['nome']}")
+
+ABAS_DO_PROJETO = {
+    "resumo": "Resumo",
+    "tarefas": "Tarefas",
+    "calculos": "Cálculos",
+    "documentos": "Documentos",
+    "revisoes": "Revisões",
+    "cadastro": "Cadastro",
+}
+# ``?aba=tarefas`` (notificações, Visão geral, Painel industrial) abre direto na aba certa.
+aba_pedida = ABAS_DO_PROJETO.get(str(st.query_params.get("aba") or ""))
+aba_resumo, aba_tarefas, aba_calculos, aba_documentos, aba_revisoes, aba_cadastro = st.tabs(
+    list(ABAS_DO_PROJETO.values()),
+    key=f"gp_abas_{projeto['id']}_{aba_pedida or ''}",
+    default=aba_pedida,
+)
+sub_cadastro = aba_cadastro.tabs(
+    ["Etapas guiadas", "Dados e base", "Critérios", "Escopo físico", "Normas", "Administração"]
+)
+# As abas antigas, na ordem em que o código abaixo as escreve, apontam para o lugar novo.
+abas = [
+    aba_resumo,  # Visão geral
+    sub_cadastro[1],  # Dados e base
+    sub_cadastro[2],  # Critérios
+    sub_cadastro[3],  # Escopo físico
+    sub_cadastro[4],  # Normas
+    aba_documentos,  # Documentos
+    aba_calculos,  # Registros técnicos
+    aba_tarefas,  # Checklist (embaixo das tarefas)
+    aba_revisoes,  # Fluxo e revisões
+    sub_cadastro[5],  # Administração
+]
+
+with aba_resumo, secao_protegida("resumo do projeto"):
+    indicadores_de_desempenho(projeto)
+
+with aba_tarefas, secao_protegida("tarefas"):
+    renderizar_tarefas(projeto)
+with aba_tarefas:
+    st.divider()
+    st.subheader("Checklist de verificação")
+
+with aba_calculos, secao_protegida("integridade técnica"):
+    integridade = integridade_do_projeto(projeto)
+    consolidacao(integridade)
+    with st.expander("Estado de cada verificação", expanded=bool(integridade["verificacoes"])):
+        tabela_de_verificacoes(integridade, chave=f"gp_integridade_{projeto['id']}")
+    st.divider()
+
+with sub_cadastro[0], secao_protegida("etapas guiadas"):
+    renderizar_jornada(projeto, validacao, resumo, _salvar)
 
 # ============================================================== Visão geral
 with abas[0], secao_protegida("aba 1"):
@@ -532,7 +487,7 @@ with abas[0], secao_protegida("aba 1"):
                     f":material/lock: **{item['destino']}** exige: "
                     + "; ".join(item["impedimentos"])
                 )
-            st.caption("A mudança de situação é feita na aba **Fluxo e revisões**.")
+            st.caption("A mudança de situação é feita na aba **Revisões**.")
 
     # Painel de leitura: cada cartão responde a uma pergunta de gestão —
     # posso emitir? o que está atrasado? os cálculos ainda valem?
@@ -595,7 +550,7 @@ with abas[0], secao_protegida("aba 1"):
                     f"`{_data_curta(evento['quando'])}` · {ROTULOS_EVENTO.get(evento['tipo'], evento['tipo'])} — "
                     f"{evento['descricao']}"
                 )
-            st.caption("Histórico completo na aba **Fluxo e revisões**.")
+            st.caption("Histórico completo na aba **Revisões**.")
         else:
             st.caption("Os salvamentos passam a ser registrados aqui a partir de agora.")
     st.info(validacao["aviso"], icon=":material/info:")
@@ -621,8 +576,8 @@ with abas[1], secao_protegida("aba 2"):
         # em outra aba. Mostrar só as pendências de campo faria o painel dizer
         # "completo" com o projeto ainda bloqueado.
         onde_resolver = {
-            "Escopo físico": ("na aba **Escopo físico**, aqui mesmo", None, ""),
-            "Normas": ("na aba **Normas**, aqui mesmo", None, ""),
+            "Escopo físico": ("em **Cadastro → Escopo físico**, aqui mesmo", None, ""),
+            "Normas": ("em **Cadastro → Normas**, aqui mesmo", None, ""),
             "Cálculos": (
                 "em qualquer módulo de análise, registrando o cálculo no projeto",
                 "app_pages/vigas_eixos.py",
@@ -715,7 +670,7 @@ with abas[1], secao_protegida("aba 2"):
         st.caption(
             "Localiza o projeto na planta e define a cadeia de elaboração, "
             "verificação e aprovação. A situação do projeto muda na aba "
-            "**Fluxo e revisões**, que confere o que cada passagem exige."
+            "**Revisões**, que confere o que cada passagem exige."
         )
         with st.form("projeto_identificacao"):
             a, b, c = st.columns(3)
@@ -743,7 +698,7 @@ with abas[1], secao_protegida("aba 2"):
                 "Tipo de projeto",
                 tipos_projeto,
                 index=tipos_projeto.index(tipo_atual) if tipo_atual in tipos_projeto else 0,
-                help="Sugere o modelo de checklist na aba Checklist. Trocar o tipo não altera itens já existentes.",
+                help="Sugere o modelo do checklist de verificação (aba Tarefas). Trocar o tipo não altera itens já existentes.",
             )
             g, h, i = st.columns(3)
             resp = g.text_input(
@@ -800,7 +755,7 @@ with abas[1], secao_protegida("aba 2"):
                 value=base.get("referencias_desenho", ""),
                 height=80,
                 placeholder="Desenho DE-1042 rev. C; memorial MC-08 rev. 2",
-                help="A lista controlada, com revisão e situação de cada documento, fica na aba Documentos.",
+                help="A lista controlada, com revisão e situação de cada documento, fica na aba Documentos do projeto.",
             )
             cargas = st.text_area(
                 "Base dos carregamentos" + _marca(estado, "base_carregamentos"),
@@ -819,7 +774,7 @@ with abas[1], secao_protegida("aba 2"):
                 value=base.get("criterio_aceitacao", ""),
                 height=80,
                 placeholder="NBR 8800 para ELU e ELS; flecha limitada a L/350",
-                help="Os limites numéricos que a validação usa ficam na aba Critérios.",
+                help="Os limites numéricos que a validação usa ficam em Cadastro → Critérios.",
             )
             limitacoes = st.text_area(
                 "Limitações, exclusões e interfaces" + _marca(estado, "limitacoes"),
@@ -1928,8 +1883,8 @@ with abas[9], secao_protegida("aba 10"):
         st.rerun()
     st.subheader("Importar outro projeto")
     st.page_link(
-        "app_pages/painel_industrial.py",
-        label="Backup do banco e exportação ou restauração da carteira inteira: Painel dos projetos",
+        "app_pages/configuracoes.py",
+        label="Backup do banco e exportação ou restauração da carteira inteira: Configurações",
         icon=":material/database:",
     )
     novo_arquivo = st.file_uploader(
@@ -1941,3 +1896,39 @@ with abas[9], secao_protegida("aba 10"):
             st.rerun()
         except ProjetoPersistenciaErro as erro:
             st.error(str(erro))
+
+# ============================================================ Emissões (Documentos)
+with aba_documentos, secao_protegida("emissões"):
+    st.divider()
+    st.subheader("Memoriais emitidos")
+    emissoes = [
+        item
+        for item in (projeto.get("configuracao_relatorio") or {}).get("emissoes", [])
+        if isinstance(item, dict)
+    ]
+    if emissoes:
+        st.dataframe(
+            pd.DataFrame(
+                [
+                    {
+                        "Quando": _data_curta(item.get("quando")),
+                        "Documento": item.get("codigo") or projeto["codigo"],
+                        "Revisão": item.get("revisao"),
+                        "Situação": item.get("situacao") or "",
+                        "Perfil": item.get("perfil") or "",
+                        "Registros": item.get("registros"),
+                        "Emissão": item.get("emissao") or "",
+                    }
+                    for item in reversed(emissoes)
+                ]
+            ),
+            hide_index=True,
+            width="stretch",
+        )
+    else:
+        st.caption("Nenhum memorial gerado ainda. O Memorial de cálculo grava cada emissão aqui.")
+    st.page_link(
+        "app_pages/central_relatorios.py",
+        label="Gerar o memorial",
+        icon=":material/description:",
+    )

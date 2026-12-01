@@ -1,74 +1,86 @@
+# Tema da plataforma (Especificação de redesign, rev. 01): azul profundo #0F172A, grafite #334155,
+# azul primário #2563EB, fundo #F1F5F9/#F8FAFC, superfícies brancas e borda #E2E8F0; raio de 8 px.
+# Estados: verde = atendido, âmbar = atenção, vermelho = crítico/atraso, azul = em andamento. As
+# variantes de texto (…TextColor) são mais escuras para manter o contraste em texto pequeno.
 [theme]
 base = "light"
-primaryColor = "#0B6E99"
+primaryColor = "#2563EB"
 backgroundColor = "#F8FAFC"
-secondaryBackgroundColor = "#EDF3F8"
-codeBackgroundColor = "#E5EEF6"
-textColor = "#172033"
-linkColor = "#0B6E99"
-borderColor = "#D5E0EA"
+secondaryBackgroundColor = "#F1F5F9"
+codeBackgroundColor = "#F1F5F9"
+textColor = "#0F172A"
+linkColor = "#1D4ED8"
+borderColor = "#E2E8F0"
 showWidgetBorder = true
 showSidebarBorder = true
-baseRadius = "10px"
-buttonRadius = "full"
+baseRadius = "8px"
+buttonRadius = "8px"
 font = "'Inter':https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap"
 codeFont = "'JetBrains Mono':https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap"
 codeFontSize = "0.875rem"
-codeTextColor = "#17324D"
+codeTextColor = "#1E293B"
 baseFontSize = 15
 baseFontWeight = 400
-headingFontSizes = ["36px", "28px", "22px", "18px", "16px", "14px"]
-headingFontWeights = [650, 650, 600, 600, 600, 600]
+# Título 28 px, subtítulo 20 px, seções 18/16 px; texto 15 px; legendas ficam em ~13 px.
+headingFontSizes = ["28px", "20px", "18px", "16px", "15px", "14px"]
+headingFontWeights = [650, 600, 600, 600, 600, 600]
 linkUnderline = false
 
 chartCategoricalColors = [
-    "#0B6E99",
-    "#169C88",
+    "#2563EB",
+    "#0F766E",
     "#D97706",
-    "#6750A4",
-    "#C2415D",
-    "#4F7CAC",
+    "#7C3AED",
+    "#DC2626",
+    "#0891B2",
     "#64748B",
 ]
 chartSequentialColors = [
-    "#EFF8FC",
-    "#D7EEF7",
-    "#B5E1F0",
-    "#85CDE4",
-    "#54B6D5",
-    "#2A9AC0",
-    "#147DA7",
-    "#0B648C",
-    "#084D6D",
-    "#06364D",
+    "#EFF6FF",
+    "#DBEAFE",
+    "#BFDBFE",
+    "#93C5FD",
+    "#60A5FA",
+    "#3B82F6",
+    "#2563EB",
+    "#1D4ED8",
+    "#1E40AF",
+    "#1E3A8A",
 ]
 
-blueColor = "#0B6E99"
-blueBackgroundColor = "#DDF2FA"
-greenColor = "#16836F"
-greenBackgroundColor = "#DDF5EF"
-redColor = "#B4233C"
-redBackgroundColor = "#FBE7EB"
-orangeColor = "#B95C00"
-orangeBackgroundColor = "#FFF0DD"
-yellowColor = "#8A6500"
-violetColor = "#6750A4"
+blueColor = "#2563EB"
+blueBackgroundColor = "#DBEAFE"
+blueTextColor = "#1D4ED8"
+greenColor = "#16A34A"
+greenBackgroundColor = "#DCFCE7"
+greenTextColor = "#15803D"
+redColor = "#DC2626"
+redBackgroundColor = "#FEE2E2"
+redTextColor = "#B91C1C"
+orangeColor = "#D97706"
+orangeBackgroundColor = "#FEF3C7"
+orangeTextColor = "#B45309"
+yellowColor = "#A16207"
+violetColor = "#7C3AED"
 grayColor = "#64748B"
+grayTextColor = "#475569"
 
-dataframeBorderColor = "#D5E0EA"
-dataframeHeaderBackgroundColor = "#E7F0F7"
+dataframeBorderColor = "#E2E8F0"
+dataframeHeaderBackgroundColor = "#F1F5F9"
 
 [theme.sidebar]
-backgroundColor = "#0B2438"
-secondaryBackgroundColor = "#123A56"
-codeBackgroundColor = "#163F5C"
-textColor = "#F5FAFD"
-borderColor = "#214A65"
-primaryColor = "#62C7EE"
-dataframeHeaderBackgroundColor = "#163F5C"
-dataframeBorderColor = "#28536D"
+backgroundColor = "#0F172A"
+secondaryBackgroundColor = "#1E293B"
+codeBackgroundColor = "#1E293B"
+textColor = "#E2E8F0"
+borderColor = "#1E293B"
+primaryColor = "#60A5FA"
+dataframeHeaderBackgroundColor = "#1E293B"
+dataframeBorderColor = "#334155"
 
 [client]
 # Nada técnico na tela: as falhas são contidas pela interface (components/robustez.py) e o detalhe
 # vai para o arquivo de diagnóstico. Para depurar: STREAMLIT_CLIENT_SHOW_ERROR_DETAILS=full.
 showErrorDetails = "none"
+# Só as opções do próprio programa na barra do Streamlit (sem o menu de desenvolvedor).
+toolbarMode = "minimal"

@@ -300,7 +300,7 @@ def test_reacoes_nas_bases_do_robot_tem_figuras_e_orientacoes(banco_com_projeto)
 def test_cadastro_guiado_importa_registra_e_leva_ao_memorial(banco_com_projeto):
     projeto = obter_projeto_ativo()
     secao = f"jornada_secao_{projeto['id']}"
-    pagina = abrir("app_pages/gestao_projetos.py", **{secao: "Cálculos"})
+    pagina = abrir("app_pages/gestao_projetos.py", vista="Projeto", **{secao: "Cálculos"})
     importar = next(p.proto for p in pagina.get("page_link") if p.proto.label == "Enviar do Robot")
     assert importar.page.endswith("enviar_do_robot")
     pagina.switch_page("app_pages/enviar_do_robot.py").run()
@@ -332,7 +332,7 @@ def test_cadastro_guiado_importa_registra_e_leva_ao_memorial(banco_com_projeto):
     assert not any(e.label == "Comparar Robot e Toolkit" for e in pagina.expander)
 
     # Tela nova depois de salvar: o AppTest antigo guarda a árvore de antes do recarregamento.
-    pagina = abrir("app_pages/gestao_projetos.py", **{secao: "Cálculos"})
+    pagina = abrir("app_pages/gestao_projetos.py", vista="Projeto", **{secao: "Cálculos"})
     assert any("Pórtico 2027 · revisão A" in c.value for c in pagina.caption)
     assert any(p.proto.label == "Reações nas bases" for p in pagina.get("page_link"))
 
@@ -341,6 +341,7 @@ def test_cadastro_guiado_importa_registra_e_leva_ao_memorial(banco_com_projeto):
     assert not pagina.exception
 
     pagina.session_state[secao] = "Entrega"
+    pagina.session_state["vista"] = "Projeto"
     pagina.switch_page("app_pages/gestao_projetos.py").run()
     assert any(p.proto.label == "Preparar memorial" for p in pagina.get("page_link"))
     pagina.switch_page("app_pages/central_relatorios.py").run()

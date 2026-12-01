@@ -104,6 +104,9 @@ def novo_projeto_documento(
         "registros_tecnicos": [],
         "checklist": [],
         "anexos": [],
+        # Gestão (core/planejamento.py): planejamento do projeto e tarefas da equipe.
+        "planejamento": {},
+        "tarefas": [],
         "configuracao_relatorio": {
             "perfil": "Memorial industrial completo",
             "incluir_resumo": True,
@@ -154,6 +157,15 @@ def _validar_documento(projeto: Mapping[str, Any]) -> dict[str, Any]:
             documento[campo] = [item for item in documento[campo] if isinstance(item, dict)]
     if not isinstance(documento.get("base_projeto", {}), dict):
         raise ProjetoPersistenciaErro("O campo 'base_projeto' deve ser um objeto.")
+    # Partes de gestão (core/planejamento.py), acrescentadas depois do esquema 1: completadas na
+    # leitura e, se estragadas, trocadas por vazio — dado de gestão estragado não pode impedir
+    # a abertura do projeto nem dos cálculos.
+    if not isinstance(documento.get("planejamento"), dict):
+        documento["planejamento"] = {}
+    tarefas = documento.get("tarefas")
+    documento["tarefas"] = (
+        [item for item in tarefas if isinstance(item, dict)] if isinstance(tarefas, list) else []
+    )
     if "registros_tecnicos" in documento:
         documento["registros_tecnicos"] = [
             _normalizar_tipos_do_registro(r) for r in documento["registros_tecnicos"]

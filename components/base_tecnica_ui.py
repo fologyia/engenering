@@ -185,8 +185,9 @@ def mapa_do_projeto(ajuda: str) -> None:
         if projeto and robot.ativo(projeto):
             st.page_link(
                 "app_pages/gestao_projetos.py",
-                label="Acompanhar cálculos e entrega no Projeto ativo",
+                label="Acompanhar cálculos e entrega na Gestão de projetos",
                 icon=":material/format_list_numbered:",
+                query_params={"vista": "Projeto", "aba": "calculos"},
             )
         else:
             st.page_link(

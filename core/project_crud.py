@@ -130,6 +130,26 @@ def listar_projetos(
     ]
 
 
+def assinatura_da_carteira(
+    *,
+    caminho_banco: str | Path | None = None,
+) -> tuple[tuple[str, str, int, str], ...]:
+    """(id, atualizado_em, contador de gravações, situação) de todos os projetos, sem o payload.
+
+    Serve de chave para quem guarda em memória uma leitura da carteira: qualquer gravação muda o
+    contador do projeto, então a chave muda e a leitura é refeita — nunca serve dado velho.
+    """
+    inicializar_banco(caminho_banco)
+    with _conectar(caminho_banco) as conexao:
+        linhas = conexao.execute(
+            "SELECT id, updated_at, write_seq, status FROM projects ORDER BY id"
+        ).fetchall()
+    return tuple(
+        (str(linha["id"]), str(linha["updated_at"]), int(linha["write_seq"]), str(linha["status"]))
+        for linha in linhas
+    )
+
+
 def carregar_projetos(
     *,
     incluir_arquivados: bool = False,
@@ -460,6 +480,15 @@ def _renumerar_itens_copia(copia: dict[str, Any]) -> dict[str, Any]:
         # A assinatura anterior deixa de ser válida após a troca deliberada dos IDs.
         registro.pop("hash_calculo", None)
         registro.update(normalizar_registro_tecnico(registro))
+    # Tarefas (core/planejamento.py): id novo e o entregável apontando para o documento da cópia.
+    mapa_anexos = mapas["anexos"]
+    for tarefa in copia.get("tarefas", []) or []:
+        if not isinstance(tarefa, dict):
+            continue
+        tarefa["id"] = str(uuid4())
+        entregavel = str(tarefa.get("entregavel_id") or "")
+        if entregavel in mapa_anexos:
+            tarefa["entregavel_id"] = mapa_anexos[entregavel]
     return copia
 
 

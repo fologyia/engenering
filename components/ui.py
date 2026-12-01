@@ -6,7 +6,8 @@ from typing import Any
 import pandas as pd
 import streamlit as st
 
-AcaoCabecalho = tuple[str, str, str]
+# (página, rótulo, ícone) ou (página, rótulo, ícone, parâmetros da URL).
+AcaoCabecalho = tuple[str, str, str] | tuple[str, str, str, dict[str, str]]
 
 _ICONE_SITUACAO = {
     "concluida": ":material/check_circle:",
@@ -162,56 +163,58 @@ def cabecalho_pagina(
     mostrar_ferramentas: bool = True,
     modulo_id: str | None = None,
 ) -> None:
-    """Exibe um cabeçalho consistente com ações e acesso ao guia.
+    """Cabeçalho comum: caminho no menu, título, descrição curta, projeto ativo e atalhos.
 
-    O selo mostra o grupo do menu da página aberta (:mod:`core.navegacao`) e o título é o nome dela
-    no menu, para o topo da página e a barra lateral dizerem a mesma coisa; ``categoria`` e
-    ``titulo`` só valem fora do menu.
+    O caminho (área / grupo / página) e o título vêm do menu (:mod:`core.navegacao`), para o topo
+    da página e a barra lateral dizerem a mesma coisa; ``categoria`` e ``titulo`` só valem fora do
+    menu. O projeto ativo aparece como um selo que leva ao detalhe dele na Gestão de projetos.
+    ``cor`` e ``icone`` ficam na assinatura por compatibilidade com as páginas.
     """
     from core import navegacao
 
-    grupo = navegacao.grupo_da_pagina(str(st.session_state.get("_pagina_atual") or ""))
-    if grupo is not None:
-        categoria = grupo.nome
+    del cor, icone  # o caminho no menu substituiu o selo colorido de categoria
+    pagina = str(st.session_state.get("_pagina_atual") or "")
     titulo = _titulo_do_menu(titulo)
-    with st.container(border=True):
-        with st.container(horizontal=True):
-            st.badge(categoria, icon=icone, color=cor)
-            st.badge(
-                "Unidades SI",
-                icon=":material/straighten:",
-                color="gray",
-                help="Leia sempre a unidade indicada no rótulo de cada campo.",
-            )
-        st.title(titulo)
-        st.caption(subtitulo)
+    caminho = navegacao.caminho_da_pagina(pagina) or (categoria, titulo)
+    st.caption(" / ".join(caminho))
+    st.title(titulo)
+    st.caption(subtitulo)
 
-        projeto = st.session_state.get("projeto_ativo")
+    projeto = st.session_state.get("projeto_ativo")
+    with st.container(horizontal=True, vertical_alignment="center"):
         if projeto:
-            st.caption(
-                f":material/folder_open: Projeto ativo: **{projeto['nome']}** · "
-                f"{projeto.get('codigo', 'sem código')} · Rev. {int(projeto.get('revisao', 0)):02d}"
+            st.page_link(
+                "app_pages/gestao_projetos.py",
+                label=(
+                    f"{projeto.get('codigo') or 'sem código'} · Rev. "
+                    f"{int(projeto.get('revisao') or 0):02d} · {projeto['nome']}"
+                ),
+                icon=":material/folder_open:",
+                help="Projeto ativo: os registros desta página vão para ele. Clique para abrir o "
+                "detalhe do projeto.",
+                query_params={"vista": "Projeto"},
             )
-
+        else:
+            st.badge(
+                "Sem projeto ativo",
+                icon=":material/folder_off:",
+                color="gray",
+                help="A página calcula normalmente; para registrar o resultado, abra um projeto "
+                "na Gestão de projetos.",
+            )
+        st.badge(
+            "Unidades SI",
+            icon=":material/straighten:",
+            color="gray",
+            help="Leia sempre a unidade indicada no rótulo de cada campo.",
+        )
         if acoes or ajuda_modulo or mostrar_ferramentas:
             with st.container(horizontal=True, horizontal_alignment="right"):
-                for pagina, rotulo, icone_acao in acoes:
-                    st.page_link(
-                        pagina,
-                        label=rotulo,
-                        icon=icone_acao,
-                    )
+                for acao in acoes:
+                    destino, rotulo, icone_acao = acao[:3]
+                    consulta = acao[3] if len(acao) > 3 else None
+                    st.page_link(destino, label=rotulo, icon=icone_acao, query_params=consulta)
                 if mostrar_ferramentas:
-                    st.page_link(
-                        "app_pages/gestao_projetos.py",
-                        label="Projeto ativo",
-                        icon=":material/folder_managed:",
-                    )
-                    st.page_link(
-                        "app_pages/assistente_projeto.py",
-                        label="Projeto guiado",
-                        icon=":material/route:",
-                    )
                     st.page_link(
                         "app_pages/conversor_unidades.py",
                         label="Conversor",
