@@ -32,6 +32,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 
 from core import leitura_do_modelo as ld
+from core import paineis_do_piso as pp
 from core import papel_pelo_nome as pn
 from core import plano_de_cargas as pc
 from core import travamentos as tv
@@ -41,13 +42,22 @@ ORIGEM = "Esqueleto do modelo"
 MARCA_GUARDA_CORPO = "Guarda-corpo nas bordas"
 VERTICAL = "Z (vertical)"  # valor positivo = para baixo (como em Cargas do esqueleto)
 COS_PISO = 0.5  # chapa até 60° com a horizontal é piso (degrau, rampa, escada)
+#: A faixa de inclinação de escada (a norma: de 30° a 60°); abaixo é rampa, acima, marinheiro.
+ESCADA_MINIMA_GRAUS = 30.0
+ESCADA_MAXIMA_GRAUS = 60.0
+TOLERANCIA_DA_ESCADA_GRAUS = 2.0  # medida do modelo (pontas cortadas, arredondamento)
+#: Lance sem chapa: duas longarinas paralelas lado a lado, a esta distância uma da outra.
+LARGURA_MINIMA_DA_ESCADA_M = 0.50
+LARGURA_MAXIMA_DA_ESCADA_M = 1.60
+COMPRIMENTO_MINIMO_DA_LONGARINA_M = 1.0
+PREFIXO_DO_LANCE = "Lance entre "
 COS_PARALELA = 0.1  # viga quase paralela ao plano da chapa
 FOLGA_M = 0.06  # entre a linha de centro da viga e a chapa, além da altura da seção
 ALTURA_PADRAO_M = 0.30  # sem a seção medida (esqueleto antigo)
 PREENCHIMENTO_MINIMO = 0.93  # volume ÷ caixa: abaixo disso a chapa tem recorte
 AREA_MINIMA_M2 = 0.10  # menor que isso não é piso (chapa de ligação, nervura)
 BALANCO_SUSPEITO_M = 0.60
-TRECHO_PARCIAL = 0.80  # carga em menos de 80 % da viga: aviso
+TRECHO_PARCIAL = 0.90  # carga em menos de 90 % da viga: só no trecho
 AMOSTRAS_POR_LADO = 60
 #: Como a chapa leva a carga às vigas. Dois sentidos: cada pedaço vai para a viga mais perto (as
 #: charneiras; chapa presa em todo o contorno). Um sentido: só as vigas de uma direção apoiam (a
@@ -251,10 +261,13 @@ def _base(normal: Ponto3, preferida: Ponto3 | None) -> tuple[Ponto3, Ponto3]:
 
 
 def chapas_do_piso(
-    g: ld.GeometriaDoModelo, eixo_vertical: str
+    g: ld.GeometriaDoModelo, eixo_vertical: str, *, com_lances: bool = False
 ) -> tuple[list[ChapaDoPiso], list[ChapaFora]]:
     """As chapas de piso do esqueleto, e as chapas que ficam de fora (com o motivo). A chapa que o
-    nome diz sem carga (``CH-…``: ligação, base, enrijecedor) fica de fora sem mais conta."""
+    nome diz sem carga (``CH-…``: ligação, base, enrijecedor) fica de fora sem mais conta.
+
+    ``com_lances``: acrescenta os lances modelados só com as longarinas (:func:`lances_sem_chapa`),
+    para a carga da escada (o guarda-corpo trata as longarinas por conta própria)."""
     cima = tv.vertical(eixo_vertical)
     chapas: list[ChapaDoPiso] = []
     fora: list[ChapaFora] = []
@@ -342,7 +355,131 @@ def chapas_do_piso(
         chapas.append(
             ChapaDoPiso(corpo, origem, e1, e2, normal, poligono, aberturas, fonte, inclinacao)
         )
+    if com_lances:
+        chapas.extend(lances_sem_chapa(g, eixo_vertical, chapas))
     return chapas, fora
+
+
+def e_escada(inclinacao_graus: float) -> bool:
+    """A inclinação está na faixa de escada da norma (30° a 60°, com a tolerância)?"""
+    return (
+        ESCADA_MINIMA_GRAUS - TOLERANCIA_DA_ESCADA_GRAUS
+        <= inclinacao_graus
+        <= ESCADA_MAXIMA_GRAUS + TOLERANCIA_DA_ESCADA_GRAUS
+    )
+
+
+def lance_sem_chapa(chapa: ChapaDoPiso) -> bool:
+    """A chapa é um lance que o programa montou entre duas longarinas (não está no modelo)."""
+    return chapa.nome.startswith(PREFIXO_DO_LANCE)
+
+
+def _cantoneira(corpo: ld.CorpoDoModelo) -> bool:
+    texto = f"{corpo.perfil_declarado} {corpo.descricao} {corpo.item}".strip().upper()
+    return bool(re.match(r"^(L\s*\d|2L|PERFIL L|CANTONEIRA)", texto)) or "ABAS IGUAIS" in texto
+
+
+def _pode_ser_longarina(corpo: ld.CorpoDoModelo, eixo_vertical: str) -> bool:
+    if not corpo.e_barra or corpo.comprimento_m < COMPRIMENTO_MINIMO_DA_LONGARINA_M:
+        return False
+    eixo = tv._unitario(corpo.vetor)
+    if eixo is None:
+        return False
+    angulo = math.degrees(math.asin(min(1.0, abs(tv._dot(eixo, tv.vertical(eixo_vertical))))))
+    if not e_escada(angulo):
+        return False
+    declarado = ld.papel_declarado(corpo, eixo_vertical)
+    if declarado is not None and declarado.vale and declarado.papel.tipo:
+        return declarado.papel is pn.LONGARINA  # o nome diz (LG- sim; C-, MF- não)
+    return not _cantoneira(corpo)  # diagonal de cantoneira não é longarina
+
+
+def _meio(a: Ponto3, b: Ponto3) -> Ponto3:
+    return ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2)
+
+
+def lances_sem_chapa(
+    g: ld.GeometriaDoModelo, eixo_vertical: str, chapas: Sequence[ChapaDoPiso]
+) -> list[ChapaDoPiso]:
+    """Os lances de escada modelados só com as longarinas (sem a chapa ou a grade dos degraus):
+    duas barras de perfil U, I ou W paralelas, lado a lado (0,50 a 1,60 m), inclinadas de 30° a
+    60°. Cada par vira uma chapa de lance (sem peso: o dos degraus é informado), apoiada nas
+    duas, para a carga da escada chegar a elas."""
+    cima = tv.vertical(eixo_vertical)
+    ja_com_chapa = {
+        corpo.nome
+        for c in chapas
+        if e_escada(c.inclinacao_graus)
+        for corpo, _, _ in vigas_que_apoiam(g, c)
+    }
+    candidatas = [
+        c for c in g.corpos if c.nome not in ja_com_chapa and _pode_ser_longarina(c, eixo_vertical)
+    ]
+    pares: list[tuple[float, ld.CorpoDoModelo, ld.CorpoDoModelo]] = []
+    for i, a in enumerate(candidatas):
+        ua = tv._unitario(a.vetor)
+        for b in candidatas[i + 1 :]:
+            ub = tv._unitario(b.vetor)
+            if ua is None or ub is None or abs(tv._dot(ua, ub)) < 0.995:
+                continue
+            w = tv._sub(b.inicio, a.inicio)
+            perpendicular = tv._sub(w, tuple(tv._dot(w, ua) * x for x in ua))
+            largura = math.hypot(*perpendicular)
+            if not LARGURA_MINIMA_DA_ESCADA_M <= largura <= LARGURA_MAXIMA_DA_ESCADA_M:
+                continue
+            if abs(tv._dot(perpendicular, cima)) > 0.15 * largura:
+                continue  # uma em cima da outra: não é lance
+            sentido = 1.0 if tv._dot(ua, ub) > 0 else -1.0
+            ta = (0.0, a.comprimento_m)
+            tb = sorted(tv._dot(tv._sub(p, a.inicio), ua) for p in (b.inicio, b.fim))
+            junto = min(ta[1], tb[1]) - max(ta[0], tb[0])
+            if junto < 0.6 * min(a.comprimento_m, b.comprimento_m):
+                continue
+            pares.append((largura, a, b if sentido > 0 else replace(b, inicio=b.fim, fim=b.inicio)))
+    usadas: set[str] = set()
+    lances: list[ChapaDoPiso] = []
+    for largura, a, b in sorted(pares, key=lambda par: par[0]):
+        if a.nome in usadas or b.nome in usadas:
+            continue
+        usadas.update((a.nome, b.nome))
+        ua = tv._unitario(a.vetor)
+        lado = tv._unitario(tv._sub(b.inicio, a.inicio))
+        if ua is None or lado is None:
+            continue
+        normal = tv._unitario(tv._cross(ua, lado))
+        if normal is None:
+            continue
+        if tv._dot(normal, cima) < 0:
+            normal = (-normal[0], -normal[1], -normal[2])
+        if tv._dot(normal, cima) < COS_PISO * 0.99:
+            continue
+
+        def subir(p: Sequence[float], corpo: ld.CorpoDoModelo, n: Ponto3 = normal) -> Ponto3:
+            h = (corpo.secao_mm[0] / 1e3 if corpo.secao_mm else ALTURA_PADRAO_M) / 2
+            return (p[0] + h * n[0], p[1] + h * n[1], p[2] + h * n[2])
+
+        contorno = (subir(a.inicio, a), subir(a.fim, a), subir(b.fim, b), subir(b.inicio, b))
+        corpo = ld.CorpoDoModelo(
+            nome=f"{PREFIXO_DO_LANCE}{a.nome} e {b.nome}",
+            item="",
+            descricao="lance sem chapa no modelo (pelas longarinas)",
+            inicio=_meio(contorno[0], contorno[3]),
+            fim=_meio(contorno[1], contorno[2]),
+            comprimento_m=a.comprimento_m,
+            forma=ld.FORMA_CHAPA,
+            secao_mm=(largura * 1e3, 0.0),
+            contorno=contorno,
+        )
+        origem = contorno[0]
+        e1, e2 = _base(normal, ua)
+        poligono = tuple(
+            (tv._dot(tv._sub(p, origem), e1), tv._dot(tv._sub(p, origem), e2)) for p in contorno
+        )
+        inclinacao = math.degrees(math.acos(max(-1.0, min(1.0, tv._dot(normal, cima)))))
+        lances.append(
+            ChapaDoPiso(corpo, origem, e1, e2, normal, poligono, (), "longarinas", inclinacao)
+        )
+    return lances
 
 
 def vigas_que_apoiam(
@@ -541,53 +678,70 @@ def influencias(
     return list(resultado), balanco, list(avisos)
 
 
+def _partes(
+    g: ld.GeometriaDoModelo, chapa: ChapaDoPiso, sentido: str, passo: float
+) -> tuple[list[Viga], list[pp.Parte]]:
+    """As vigas que apoiam a chapa no sentido escolhido e a chapa repartida entre elas, pelos
+    painéis da grade de vigas (:mod:`core.paineis_do_piso`)."""
+    todas = vigas_que_apoiam(g, chapa)
+    if not todas:
+        return [], []
+    vigas, direcao = vigas_de_apoio(todas, sentido)
+    no_plano = [pp.VigaNoPlano(corpo.nome, a, b) for corpo, a, b in vigas]
+    por_nome = {corpo.nome: (corpo, a, b) for corpo, a, b in vigas}
+
+    def viga_do_ponto(ponto: Ponto2, candidatas: Sequence[pp.VigaNoPlano]) -> str:
+        escolhidas = [por_nome[v.nome] for v in candidatas if v.nome in por_nome] or vigas
+        return _viga_do_ponto(ponto, escolhidas, direcao)[0].nome
+
+    partes = pp.dividir(chapa.poligono, chapa.aberturas, no_plano, viga_do_ponto, passo)
+    return vigas, partes
+
+
 @functools.lru_cache(maxsize=256)
 def _influencias_guardadas(
     g: ld.GeometriaDoModelo, chapa: ChapaDoPiso, sentido: str
 ) -> tuple[tuple[InfluenciaNaViga, ...], float, tuple[str, ...]]:
-    todas = vigas_que_apoiam(g, chapa)
-    if not todas:
+    vigas, partes = _partes(g, chapa, sentido, _passo(chapa))
+    if not vigas:
         return (
             (),
             0.0,
             (f"{chapa.nome}: nenhuma viga logo abaixo da chapa — a carga dela fica de fora.",),
         )
-    vigas, direcao = vigas_de_apoio(todas, sentido)
-    passo = _passo(chapa)
-    acumulado: dict[str, float] = {}
-    trechos: dict[str, tuple[float, float]] = {}
-    maior_distancia = 0.0
+    total = sum(p.area_m2 for p in partes)
+    if total <= 0:
+        return (), 0.0, (f"{chapa.nome}: o contorno não tem área para distribuir.",)
     # O que fica entre as vigas é vão da chapa; fora da envoltória delas, balanço.
     envoltoria = envoltoria_convexa([p for _, a, b in vigas for p in (a, b)])
-    amostras = _amostras(chapa, passo)
-    for ponto in amostras:
-        corpo, t = _viga_do_ponto(ponto, vigas, direcao)
-        acumulado[corpo.nome] = acumulado.get(corpo.nome, 0.0) + 1
-        inicio, fim = trechos.get(corpo.nome, (t, t))
-        trechos[corpo.nome] = (min(inicio, t), max(fim, t))
-        maior_distancia = max(maior_distancia, fora_da_envoltoria(ponto, envoltoria))
-    contagem = len(amostras)
-    if not contagem:
-        return (), 0.0, (f"{chapa.nome}: o contorno não tem área para distribuir.",)
-    area = chapa.area_projetada_m2
+    maior_distancia = max(fora_da_envoltoria(p, envoltoria) for p in chapa.poligono)
+    acumulado: dict[str, float] = {}
+    trechos: dict[str, tuple[float, float]] = {}
+    por_nome = {corpo.nome: (corpo, a, b) for corpo, a, b in vigas}
+    for parte in partes:
+        corpo, a, b = por_nome[parte.viga]
+        acumulado[parte.viga] = acumulado.get(parte.viga, 0.0) + parte.area_m2
+        ts = [distancia_ao_segmento(p, a, b)[1] for p in parte.poligono]
+        inicio, fim = trechos.get(parte.viga, (min(ts), max(ts)))
+        trechos[parte.viga] = (min(inicio, *ts), max(fim, *ts))
+    area_projetada = chapa.area_projetada_m2
     resultado = []
     for corpo, _, _ in vigas:
         if corpo.nome not in acumulado:
             continue
         inicio, fim = trechos[corpo.nome]
         comprimento = corpo.comprimento_m
-        meio_passo = passo / 2 / max(comprimento, 1e-9)
-        inicio, fim = max(0.0, inicio - meio_passo), min(1.0, fim + meio_passo)
+        fracao = acumulado[corpo.nome] / total
         resultado.append(
             InfluenciaNaViga(
                 viga=corpo.nome,
                 chapa=chapa.nome,
-                area_projetada_m2=area * acumulado[corpo.nome] / contagem,
+                area_projetada_m2=area_projetada * fracao,
                 trecho_m=(fim - inicio) * comprimento,
                 comprimento_m=comprimento,
                 de_m=inicio * comprimento,
                 ate_m=fim * comprimento,
-                fracao=acumulado[corpo.nome] / contagem,
+                fracao=fracao,
             )
         )
     avisos = []
@@ -602,55 +756,29 @@ def _influencias_guardadas(
 
 @dataclass(frozen=True)
 class FaixaDeInfluencia:
-    """Um retângulo da chapa (no espaço do modelo) e a viga que recebe a carga dele."""
+    """Um pedaço da chapa (no espaço do modelo) e a viga que recebe a carga dele."""
 
     viga: str
     chapa: str
-    pontos: tuple[Ponto3, Ponto3, Ponto3, Ponto3]
+    pontos: tuple[Ponto3, ...]
 
 
 @functools.lru_cache(maxsize=256)
 def mapa_de_influencia(
     g: ld.GeometriaDoModelo, chapa: ChapaDoPiso, sentido: str = SENTIDO_DOIS, passo_m: float = 0.10
 ) -> tuple[FaixaDeInfluencia, ...]:
-    """A chapa cortada em faixas, cada uma com a viga que a recebe: o desenho da área de
-    influência (as mesmas regras de :func:`influencias`, numa malha mais aberta)."""
-    todas = vigas_que_apoiam(g, chapa)
-    if not todas:
-        return ()
-    vigas, direcao = vigas_de_apoio(todas, sentido)
-    passo = max(passo_m, _passo(chapa))
-    por_coluna: dict[float, list[tuple[float, str]]] = {}
-    for x, y in _amostras(chapa, passo):
-        por_coluna.setdefault(x, []).append((y, _viga_do_ponto((x, y), vigas, direcao)[0].nome))
+    """A chapa repartida entre as vigas que a recebem: o desenho da área de influência (as
+    mesmas partes de :func:`influencias`: trapézios e triângulos de cada painel)."""
+    _, partes = _partes(g, chapa, sentido, max(passo_m, _passo(chapa)))
 
     def no_espaco(x: float, y: float) -> Ponto3:
         o, a, b = chapa.origem, chapa.e1, chapa.e2
         return (o[0] + x * a[0] + y * b[0], o[1] + x * a[1] + y * b[1], o[2] + x * a[2] + y * b[2])
 
-    faixas: list[FaixaDeInfluencia] = []
-    meio = passo / 2
-    for x, celulas in por_coluna.items():
-        celulas.sort()
-        comeco, anterior, viga = celulas[0][0], celulas[0][0], celulas[0][1]
-        for y, nome in [*celulas[1:], (math.inf, "")]:
-            if nome == viga and y - anterior <= 1.5 * passo:
-                anterior = y
-                continue
-            faixas.append(
-                FaixaDeInfluencia(
-                    viga,
-                    chapa.nome,
-                    (
-                        no_espaco(x - meio, comeco - meio),
-                        no_espaco(x + meio, comeco - meio),
-                        no_espaco(x + meio, anterior + meio),
-                        no_espaco(x - meio, anterior + meio),
-                    ),
-                )
-            )
-            comeco, anterior, viga = y, y, nome
-    return tuple(faixas)
+    return tuple(
+        FaixaDeInfluencia(p.viga, chapa.nome, tuple(no_espaco(x, y) for x, y in p.poligono))
+        for p in partes
+    )
 
 
 def distribuir(
@@ -661,7 +789,7 @@ def distribuir(
     chapas_escolhidas: Iterable[str] | None = None,
 ) -> DistribuicaoDoPiso:
     """Cada caso (kN/m² na projeção horizontal) nas vigas que apoiam as chapas escolhidas."""
-    todas, fora = chapas_do_piso(g, eixo_vertical)
+    todas, fora = chapas_do_piso(g, eixo_vertical, com_lances=True)
     escolhidas = set(chapas_escolhidas) if chapas_escolhidas is not None else None
     chapas = [c for c in todas if escolhidas is None or c.nome in escolhidas]
     lista: list[InfluenciaNaViga] = []

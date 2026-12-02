@@ -757,7 +757,7 @@ def test_versao_diferente_da_esperada_avisa():
         b"exportar_lista_de_corte v6", b"exportar_lista_de_corte v9"
     )
     (aviso,) = outros_avisos(ld.ler_esqueleto(conteudo, "x.csv"))
-    assert "macro v9" in aviso and "espera a v7" in aviso
+    assert "macro v9" in aviso and "espera a v8" in aviso
     # A v6 lê tudo sem aviso: a v7 só acrescenta o PERFIL declarado.
     assert outros_avisos(ld.ler_esqueleto(sw.csv_esqueleto(versao="v6"), "x.csv")) == ()
     # A v5 ainda vale: lê tudo e diz o que falta (a direção 1 do Simulation).
@@ -836,9 +836,9 @@ def test_contrato_com_a_macro():
     import re
 
     macro = lm.macro_da_lista_de_corte().decode("ascii")
-    partes = re.search(r'"(CORPO;[^"]*)" & _\s*"([^"]*)" & _\s*"([^"]*)"', macro)
-    assert partes is not None
-    colunas = "".join(partes.groups()).split(";")
+    trecho = re.search(r'Print #arquivoEsqueleto, ("CORPO;.*?")\r?\n(?!\s*")', macro, re.S)
+    assert trecho is not None
+    colunas = "".join(re.findall(r'"([^"]*)"', trecho.group(1))).split(";")
     chaves = re.findall(r'Print #numeroDoArquivo, "(\w+);"', macro)
     assert {c.lower() for c in chaves} == set(ld._METADADOS)
     versao = re.search(r'VERSAO_DA_MACRO As String = "(v\d+)"', macro).group(1)
@@ -850,6 +850,9 @@ def test_contrato_com_a_macro():
     valores += ["4000,0", "0,0", "4000,0", "201,0", "165,0", "18280,0"]
     valores += ["1,0000", "0,0000", "-0,0000", '""', '""', "0,0000", "0,0000", "1,0000", "15,6"]
     valores += ['"W 200 x 35,9 (H)"']  # o PERFIL declarado do item (v7)
+    # v8: a linha do esboço (os nós), o membro e, numa chapa, a normal e a espessura.
+    valores += ["0,0", "-50,0", "0,0", "0,0", "4050,0", "0,0", '"Membro estrutural1"']
+    valores += ["", "", "", ""]
     assert len(valores) == len(colunas)
     cabecalho = [
         f'{chave};"{valor}"'
@@ -860,6 +863,7 @@ def test_contrato_com_a_macro():
                 "p.SLDPRT",
                 "Padrao",
                 "2026-10-12 18:30",
+                "Y",
             ),
             strict=True,
         )
@@ -874,6 +878,8 @@ def test_contrato_com_a_macro():
     assert corpo.direcao_1 == pytest.approx((0.0, 0.0, 1.0))
     assert corpo.folga_da_direcao_1_mm == pytest.approx(15.6)
     assert corpo.perfil_declarado == "W 200 x 35,9 (H)"
+    assert g.eixo_vertical == "Y" and corpo.membro == "Membro estrutural1"
+    assert [*corpo.esboco[0], *corpo.esboco[1]] == pytest.approx([0.0, -0.05, 0.0, 0.0, 4.05, 0.0])
     assert ld.tipo_do_arquivo(conteudo) == ld.TIPO_ESQUELETO
     # Uma chapa, com o contorno e uma abertura como a macro escreve (PontosDoLaco).
     contorno = '"0,0 0,0 0,0 | 2000,0 0,0 0,0 | 2000,0 0,0 1000,0 | 0,0 0,0 1000,0"'
@@ -881,6 +887,7 @@ def test_contrato_com_a_macro():
     chapa = ['"Chapa[1]"', '"Item48"', '"Item48"', "CHAPA", "0,0", "0,0", "500,0", "2000,0"]
     chapa += ["0,0", "500,0", "2000,0", "1000,0", "6,4", "12800,0", "0,0000", "0,0000"]
     chapa += ["1,0000", contorno, furo, "", "", "", "", '""']
+    chapa += ["", "", "", "", "", "", '""', "0,0000", "1,0000", "0,0000", "6,4"]
     conteudo = "\r\n".join(
         [*cabecalho, ";".join(colunas), ";".join(valores), ";".join(chapa)]
     ).encode("ascii")
@@ -888,6 +895,7 @@ def test_contrato_com_a_macro():
     esperado = ((0, 0, 0), (2, 0, 0), (2, 0, 1), (0, 0, 1))
     assert all(p == pytest.approx(e) for p, e in zip(placa.contorno, esperado, strict=True))
     assert len(placa.aberturas) == 1 and placa.aberturas[0][1] == pytest.approx((0.7, 0, 0.3))
+    assert placa.normal_da_chapa == pytest.approx((0, 1, 0)) and placa.espessura_mm == 6.4
 
 
 # ------------------------------------------------------------------ tensões da viga

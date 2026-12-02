@@ -671,7 +671,7 @@ def test_contrato_com_a_macro():
     assert 'Const PROPRIEDADE_DO_PERFIL As String = "PERFIL"' in macro
     # A leitura do esqueleto procura a coluna que a exportar_lista_de_corte v7 grava.
     exportar = lm.macro_da_lista_de_corte().decode("ascii")
-    assert ';PERFIL"' in exportar and 'UCase(nomes(j)) = "PERFIL"' in exportar
+    assert ";PERFIL;" in exportar and 'UCase(nomes(j)) = "PERFIL"' in exportar
 
 
 def test_macro_robusta():

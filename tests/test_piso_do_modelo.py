@@ -13,6 +13,7 @@ from core import cena_3d as c3
 from core import cena_do_piso as cp
 from core import leitura_do_modelo as ld
 from core import lista_de_material as lm
+from core import paineis_do_piso as pp
 from core import piso_do_modelo as pm
 from core import plano_de_cargas as pc
 from core import section_catalog as sc
@@ -229,7 +230,7 @@ def viga_coberta_em_parte() -> ld.GeometriaDoModelo:
 def test_carga_so_no_trecho_sob_a_chapa():
     g = viga_coberta_em_parte()
     leitura = pm.ler(g, "Y")
-    inteira = pm.distribuir(g, leitura, escolha_de(leitura))
+    inteira = pm.distribuir(g, leitura, escolha_de(leitura, so_no_trecho=False))
     assert any("Carga só em parte da viga" in a for a in inteira.avisos)
     v1 = next(c for c in inteira.do_caso("SC") if c.viga == "V1")
     assert not v1.parcial and v1.kN_m == pytest.approx(15.0 / 6.0, rel=0.01)
@@ -434,8 +435,8 @@ def test_mapa_de_influencia_cobre_a_chapa_e_segue_o_sentido():
     def area(faixas):
         soma: dict[str, float] = {}
         for f in faixas:
-            a, b, c, _ = f.pontos
-            soma[f.viga] = soma.get(f.viga, 0.0) + math.dist(a, b) * math.dist(b, c)
+            plano = [chapa_do_piso.no_plano(p) for p in f.pontos]
+            soma[f.viga] = soma.get(f.viga, 0.0) + pp.area(plano)
         return soma
 
     dois = area(cpm.mapa_de_influencia(g, chapa_do_piso))

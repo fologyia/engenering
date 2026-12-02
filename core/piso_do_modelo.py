@@ -61,10 +61,12 @@ PESOS = (PESO_PELO_VOLUME, PESO_INFORMADO, PESO_NO_PP)
 PAPEL_LONGARINA = "Longarina de escada"
 PAPEL_PECA_CURTA = "Peça curta"
 
-INCLINACAO_DE_ESCADA_GRAUS = 10.0  # acima disso a chapa é lance (o mesmo do guarda-corpo)
+INCLINACAO_DE_ESCADA_GRAUS = 10.0  # até isso a chapa está em nível (o mesmo do guarda-corpo)
 ENCOSTO_M = 0.30  # chapas a menos que isso uma da outra encostam (o patamar e o lance)
 PATAMAR_AREA_MAXIMA_M2 = 3.0  # com um lance só encostado, maior que isso é piso
 TOLERANCIA_DO_NIVEL_M = 0.25
+NIVEL_DA_BASE_M = 0.50  # vigas até esta altura do pé: quadro da base, sem aviso de piso
+CONTORNO_M = 0.20  # viga a até isso da borda do nível é do contorno
 VIGAS_DE_UM_NIVEL_SEM_CHAPA = 4  # a partir de quantas vigas num nível sem chapa vale o aviso
 TOLERANCIA_DO_PP = 0.05
 
@@ -213,6 +215,24 @@ def _tipo_da_chapa_pelo_nome(chapa: cpm.ChapaDoPiso) -> tuple[str, str] | None:
     return _TIPO_DA_CHAPA_PELO_NOME[lido.papel], motivo
 
 
+def _so_no_contorno(g: ld.GeometriaDoModelo, nomes: Sequence[str], eixo_vertical: str) -> bool:
+    """As vigas do nível correm todas na borda dele (um anel sem viga no meio)?"""
+    iv = 1 if eixo_vertical == "Y" else 2
+    planta = [i for i in range(3) if i != iv]
+    corpos = [c for c in g.corpos if c.nome in nomes]
+    pontos = [(p[planta[0]], p[planta[1]]) for c in corpos for p in (c.inicio, c.fim)]
+    if not pontos:
+        return False
+    xs, ys = [p[0] for p in pontos], [p[1] for p in pontos]
+    for c in corpos:
+        mx = (c.inicio[planta[0]] + c.fim[planta[0]]) / 2
+        my = (c.inicio[planta[1]] + c.fim[planta[1]]) / 2
+        borda = min(mx - min(xs), max(xs) - mx, my - min(ys), max(ys) - my)
+        if borda > CONTORNO_M:
+            return False
+    return True
+
+
 @functools.lru_cache(maxsize=32)
 def ler(g: ld.GeometriaDoModelo, eixo_vertical: str) -> LeituraDoPiso:
     """O que o programa entende do esqueleto para as cargas do piso (guardado enquanto o esqueleto
@@ -221,9 +241,10 @@ def ler(g: ld.GeometriaDoModelo, eixo_vertical: str) -> LeituraDoPiso:
     alturas = [_altura(p, cima) for c in g.corpos for p in (c.inicio, c.fim)]
     alturas += [_altura(p, cima) for c in g.corpos for p in c.contorno]
     chao = min(alturas, default=0.0)
-    chapas, fora = cpm.chapas_do_piso(g, eixo_vertical)
+    chapas, fora = cpm.chapas_do_piso(g, eixo_vertical, com_lances=True)
     contornos = {c.nome: _contorno_no_espaco(c) for c in chapas}
-    lances = [c for c in chapas if c.inclinacao_graus > INCLINACAO_DE_ESCADA_GRAUS]
+    # Escada é de 30° a 60° (a norma); entre o nível e os 30°, rampa (carga de piso).
+    lances = [c for c in chapas if cpm.e_escada(c.inclinacao_graus)]
     horizontais = [c for c in chapas if c.inclinacao_graus <= INCLINACAO_DE_ESCADA_GRAUS]
     maior = max((c.area_m2 for c in horizontais), default=0.0)
     cota_de = {
@@ -236,11 +257,21 @@ def ler(g: ld.GeometriaDoModelo, eixo_vertical: str) -> LeituraDoPiso:
     for indice, chapa in enumerate(chapas, start=1):
         vigas = cpm.vigas_que_apoiam(g, chapa)
         pelo_nome = _tipo_da_chapa_pelo_nome(chapa)
-        if chapa.inclinacao_graus > INCLINACAO_DE_ESCADA_GRAUS:
+        if cpm.e_escada(chapa.inclinacao_graus):
             tipo = TIPO_ESCADA
-            motivo = f"inclinada {_n(chapa.inclinacao_graus, 0)}°: lance de escada"
+            motivo = f"inclinada {_n(chapa.inclinacao_graus, 0)}°: lance de escada (30° a 60°)"
+            if cpm.lance_sem_chapa(chapa):
+                motivo = (
+                    f"duas longarinas paralelas a {_n(chapa.inclinacao_graus, 0)}°, sem chapa no "
+                    "modelo: lance de escada"
+                )
             longarinas.update(
                 corpo.nome for corpo, _, _ in vigas if _longarina_do_lance(corpo, eixo_vertical)
+            )
+        elif chapa.inclinacao_graus > INCLINACAO_DE_ESCADA_GRAUS:
+            tipo = TIPO_PISO
+            motivo = (
+                f"rampa de {_n(chapa.inclinacao_graus, 0)}° (escada é de 30° a 60°): carga de piso"
             )
         else:
             encostados = sum(
@@ -270,7 +301,9 @@ def ler(g: ld.GeometriaDoModelo, eixo_vertical: str) -> LeituraDoPiso:
                 tipo=tipo,
                 motivo=motivo,
                 cota_m=cota_de[chapa.nome],
-                nivel=0 if tipo == TIPO_ESCADA else _nivel_da_cota(cota_de[chapa.nome], niveis),
+                nivel=0
+                if tipo == TIPO_ESCADA or chapa.inclinacao_graus > INCLINACAO_DE_ESCADA_GRAUS
+                else _nivel_da_cota(cota_de[chapa.nome], niveis),
                 vigas=tuple(v.nome for v, _, _ in vigas),
                 direcoes=len(cpm.direcoes_das_vigas(vigas)),
                 peso_kN=peso,
@@ -303,6 +336,10 @@ def ler(g: ld.GeometriaDoModelo, eixo_vertical: str) -> LeituraDoPiso:
         do_nivel = [
             nome for c, nome in vigas_por_cota if abs(c - cota) <= 2 * TOLERANCIA_DO_NIVEL_M
         ]
+        if cota < NIVEL_DA_BASE_M:
+            continue  # o quadro da base (amarração dos pés): não é piso
+        if lidas and _so_no_contorno(g, do_nivel, eixo_vertical):
+            continue  # só o anel do contorno, sem viga no meio: travamento, não piso
         if len(do_nivel) >= VIGAS_DE_UM_NIVEL_SEM_CHAPA and not com_piso.intersection(do_nivel):
             avisos.append(
                 f"Há {len(do_nivel)} vigas em nível na cota +{_n(cota)} m sem chapa de piso em "
@@ -310,6 +347,20 @@ def ler(g: ld.GeometriaDoModelo, eixo_vertical: str) -> LeituraDoPiso:
                 "lance a carga no Plano de cargas."
             )
     for lida in lidas:
+        if INCLINACAO_DE_ESCADA_GRAUS < lida.chapa.inclinacao_graus and not cpm.e_escada(
+            lida.chapa.inclinacao_graus
+        ):
+            avisos.append(
+                f"{lida.codigo} ({lida.nome}) está a {_n(lida.chapa.inclinacao_graus, 0)}°: "
+                "fora da faixa de escada (30° a 60°) — vai como rampa, com a carga de piso. "
+                "Confira a inclinação no SolidWorks."
+            )
+        if cpm.lance_sem_chapa(lida.chapa):
+            avisos.append(
+                f"{lida.codigo}: lance de escada montado pelas longarinas ({lida.nome[len(cpm.PREFIXO_DO_LANCE) :]}), "
+                "sem chapa no modelo — a sobrecarga vai pela largura entre elas; o peso dos "
+                "degraus entra só com o peso informado em kN/m²."
+            )
         if not lida.vigas:
             avisos.append(
                 f"{lida.codigo} ({lida.nome}): nenhuma viga logo abaixo da chapa — a carga "
@@ -371,7 +422,7 @@ class EscolhaDaChapa:
 class EscolhaDoPiso:
     chapas: Mapping[str, EscolhaDaChapa] = field(default_factory=dict)  # pelo nome do corpo
     peso: str = PESO_PELO_VOLUME
-    so_no_trecho: bool = False
+    so_no_trecho: bool = True
     #: Outros casos por área (kN/m², na projeção), em todas as chapas com carga.
     outros: tuple[tuple[str, float], ...] = ()
     acrescimo_ligacoes_pct: float = 7.0
@@ -444,7 +495,7 @@ def escolha_inicial(
     return EscolhaDoPiso(
         chapas=chapas,
         peso=peso_gravado if peso_gravado in PESOS else peso,
-        so_no_trecho=bool(gravado.get("so_no_trecho", False)),
+        so_no_trecho=bool(gravado.get("so_no_trecho", True)),
         outros=tuple(outros),
         acrescimo_ligacoes_pct=_numero(
             gravado.get("acrescimo_ligacoes_pct"),

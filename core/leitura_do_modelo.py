@@ -81,9 +81,10 @@ class GeometriaInvalida(ValueError):
 # ---------------------------------------------------------------------------------------------
 FORMA_BARRA, FORMA_CHAPA, FORMA_BLOCO = "BARRA", "CHAPA", "BLOCO"
 FORMAS = (FORMA_BARRA, FORMA_CHAPA, FORMA_BLOCO)
-VERSAO_ATUAL_DA_MACRO = "v7"
-#: Versões que o programa lê inteiras, sem aviso: a v7 só acrescenta o PERFIL declarado.
-VERSOES_COMPLETAS = ("v6", VERSAO_ATUAL_DA_MACRO)
+VERSAO_ATUAL_DA_MACRO = "v8"
+#: Versões que o programa lê inteiras, sem aviso: a v7 só acrescenta o PERFIL declarado; a v8, a
+#: linha do esboço (os nós), o eixo pelas faces, a normal e a espessura das chapas e o eixo vertical.
+VERSOES_COMPLETAS = ("v6", "v7", VERSAO_ATUAL_DA_MACRO)
 COORDENADA_ABSURDA_M = 10_000.0  # 10 km: o arquivo não está em mm
 #: Linhas de cabeçalho da macro (antes da linha das colunas) → campo da geometria.
 _METADADOS = {
@@ -91,6 +92,7 @@ _METADADOS = {
     "peca": "peca",
     "configuracao": "configuracao",
     "data": "gerado_em",
+    "eixo_vertical": "eixo_vertical",
 }
 MACRO_ANTIGA = (
     "Arquivo de uma versão antiga da macro: baixe a macro nova (botão “Macro do SolidWorks”) e "
@@ -122,6 +124,19 @@ class CorpoDoModelo:
     #: O perfil declarado no item da lista de corte (propriedade PERFIL, macro v7), gravado pela
     #: página Nomes das barras: o que a peça da obra é, dito por quem projetou.
     perfil_declarado: str = ""
+    #: A linha do esboço do membro estrutural (macro v8): as pontas são os nós do pórtico (o
+    #: ponto de perfuração do perfil), comuns às barras que se encontram ali.
+    esboco: tuple[tuple[float, float, float], tuple[float, float, float]] | None = None
+    membro: str = ""  # o recurso de membro estrutural que gerou o corpo (macro v8)
+    #: Chapa: a normal da face maior e a espessura medida nessa direção (macro v8).
+    normal_da_chapa: tuple[float, float, float] | None = None
+    espessura_mm: float | None = None
+
+    @property
+    def pontas(self) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
+        """As pontas para ligar uma barra às outras: os nós do esboço, quando a macro os deu;
+        senão, as pontas da linha de centro."""
+        return self.esboco if self.esboco is not None else (self.inicio, self.fim)
 
     @property
     def vetor(self) -> tuple[float, float, float]:
@@ -153,6 +168,8 @@ class GeometriaDoModelo:
     gerado_em: str = ""
     versao_da_macro: str = ""
     avisos: tuple[str, ...] = ()
+    #: O eixo para cima pelo plano Superior do modelo (macro v8): "Y", "Z" ou "X"; vazio antes.
+    eixo_vertical: str = ""
     #: As trocas de nome feitas pela página Nomes das barras (gravadas no projeto, não no
     #: arquivo): um estudo rodado antes da troca ainda acha cada corpo (:func:`correspondencia`).
     renomeacoes: tuple[pn.Renomeacao, ...] = ()
@@ -292,6 +309,10 @@ def _ler_esqueleto(conteudo: bytes, nome_arquivo: str) -> GeometriaDoModelo:
     c_direcao_1 = (opcional("direcao 1 x"), opcional("direcao 1 y"), opcional("direcao 1 z"))
     c_folga = opcional("direcao 1 folga")
     c_perfil = opcional("perfil")
+    c_esboco = [opcional(f"esboco {e}") for e in ("x1", "y1", "z1", "x2", "y2", "z2")]
+    c_membro = opcional("membro")
+    c_normal = (opcional("normal x"), opcional("normal y"), opcional("normal z"))
+    c_espessura = opcional("espessura")
     obrigatorias = max([c_corpo, c_comp, *c_coord])
 
     def celula(linha: list[str], j: int | None) -> str:
@@ -339,6 +360,14 @@ def _ler_esqueleto(conteudo: bytes, nome_arquivo: str) -> GeometriaDoModelo:
         )
         direcao_1 = _direcao([lm.numero_da_celula(celula(linha, j), "")[0] for j in c_direcao_1])
         folga = lm.numero_da_celula(celula(linha, c_folga), "")[0] if direcao_1 else None
+        pontos_do_esboco = [_em_metros(celula(linha, j)) for j in c_esboco]
+        esboco = None
+        if all(v is not None for v in pontos_do_esboco):
+            e = [v or 0.0 for v in pontos_do_esboco]
+            if math.dist(e[:3], e[3:]) > 0:
+                esboco = ((e[0], e[1], e[2]), (e[3], e[4], e[5]))
+        normal = _direcao([lm.numero_da_celula(celula(linha, j), "")[0] for j in c_normal])
+        espessura = lm.numero_da_celula(celula(linha, c_espessura), "")[0] if normal else None
         corpos.append(
             CorpoDoModelo(
                 nome=nome,
@@ -356,6 +385,12 @@ def _ler_esqueleto(conteudo: bytes, nome_arquivo: str) -> GeometriaDoModelo:
                 direcao_1=direcao_1,
                 folga_da_direcao_1_mm=folga if folga is not None and math.isfinite(folga) else None,
                 perfil_declarado=celula(linha, c_perfil),
+                esboco=esboco,
+                membro=celula(linha, c_membro),
+                normal_da_chapa=normal,
+                espessura_mm=espessura
+                if espessura is not None and math.isfinite(espessura) and espessura > 0
+                else None,
             )
         )
     if not corpos:
@@ -497,7 +532,13 @@ def _ler_esqueleto(conteudo: bytes, nome_arquivo: str) -> GeometriaDoModelo:
         gerado_em=metadados.get("gerado_em", ""),
         versao_da_macro=versao,
         avisos=tuple(avisos),
+        eixo_vertical=_eixo(metadados.get("eixo_vertical", "")),
     )
+
+
+def _eixo(texto: Any) -> str:
+    valor = str(texto or "").strip().strip('"').upper()
+    return valor if valor in ("X", "Y", "Z") else ""
 
 
 def para_dicionario(g: GeometriaDoModelo) -> dict[str, Any]:
@@ -509,6 +550,7 @@ def para_dicionario(g: GeometriaDoModelo) -> dict[str, Any]:
         "gerado_em": g.gerado_em,
         "versao_da_macro": g.versao_da_macro,
         "avisos": list(g.avisos),
+        "eixo_vertical": g.eixo_vertical,
         "corpos": [
             [
                 c.nome,
@@ -525,6 +567,10 @@ def para_dicionario(g: GeometriaDoModelo) -> dict[str, Any]:
                 list(c.direcao_1) if c.direcao_1 else None,
                 c.folga_da_direcao_1_mm,
                 c.perfil_declarado,
+                [[round(v, 4) for v in ponto] for ponto in c.esboco] if c.esboco else None,
+                c.membro,
+                list(c.normal_da_chapa) if c.normal_da_chapa else None,
+                c.espessura_mm,
             ]
             for c in g.corpos
         ],
@@ -615,6 +661,16 @@ def de_dicionario(dados: Mapping[str, Any] | None) -> GeometriaDoModelo:
             else None
         )
         folga = _numero(linha[18]) if len(linha) > 18 and direcao_1 else None
+        esboco = None
+        if len(linha) > 20 and len(pontos := _pontos_gravados(linha[20])) == 2:
+            esboco = (pontos[0], pontos[1])
+        gravada_n = linha[22] if len(linha) > 22 else None
+        normal = (
+            _direcao([_numero(v) for v in gravada_n])
+            if isinstance(gravada_n, list | tuple) and len(gravada_n) == 3
+            else None
+        )
+        espessura = _numero(linha[23]) if len(linha) > 23 else None
         corpos.append(
             CorpoDoModelo(
                 str(linha[0]),
@@ -632,6 +688,10 @@ def de_dicionario(dados: Mapping[str, Any] | None) -> GeometriaDoModelo:
                 direcao_1,
                 folga,
                 _texto(linha[19]) if len(linha) > 19 else "",
+                esboco,
+                _texto(linha[21]) if len(linha) > 21 else "",
+                normal,
+                espessura if espessura and espessura > 0 else None,
             )
         )
     avisos = dados.get("avisos")
@@ -644,6 +704,7 @@ def de_dicionario(dados: Mapping[str, Any] | None) -> GeometriaDoModelo:
         gerado_em=_texto(dados.get("gerado_em")),
         versao_da_macro=_texto(dados.get("versao_da_macro")),
         avisos=tuple(a for a in avisos if isinstance(a, str)) if isinstance(avisos, list) else (),
+        eixo_vertical=_eixo(dados.get("eixo_vertical")),
     )
 
 
@@ -1065,20 +1126,54 @@ def pontas_soltas_pela_geometria(
     piso = min(min(c.inicio[iv], c.fim[iv]) for c in g.corpos)
     escolhidos = set(nomes) if nomes is not None else None
     soltas: dict[str, list[str]] = {}
+    todas = ligacoes(g)
     for corpo in g.corpos:
         if not corpo.e_barra or (escolhidos is not None and corpo.nome not in escolhidos):
             continue  # chapa e bloco não têm "ponta solta"
-        for rotulo, ponta in (("início", corpo.inicio), ("fim", corpo.fim)):
+        for rotulo, ponta in zip(("início", "fim"), _pontas_na_ordem(corpo), strict=True):
             if abs(ponta[iv] - piso) <= TOLERANCIA_LIGACAO_M:
                 continue  # apoio
-            ligada = any(
-                _distancia_ponto_segmento(ponta, outro.inicio, outro.fim) <= TOLERANCIA_LIGACAO_M
-                for outro in g.corpos
-                if outro is not corpo
-            )
-            if not ligada:
+            if not todas.get(corpo.nome, {}).get(rotulo):
                 soltas.setdefault(corpo.nome, []).append(rotulo)
     return soltas
+
+
+#: Entre dois nós do esboço (macro v8) a ligação é exata: basta esta folga de arredondamento.
+TOLERANCIA_DO_NO_M = 0.01
+
+
+def _pontas_na_ordem(
+    corpo: CorpoDoModelo,
+) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
+    """As pontas para a ligação (os nós do esboço, quando há), na ordem início → fim do corpo."""
+    a, b = corpo.pontas
+    if corpo.esboco is not None and math.dist(a, corpo.inicio) > math.dist(b, corpo.inicio):
+        a, b = b, a
+    return a, b
+
+
+def ligacoes(g: GeometriaDoModelo) -> dict[str, dict[str, list[str]]]:
+    """Corpo → ponta ("início", "fim") → as barras em que ela encosta (na ponta ou no meio delas).
+
+    Com a macro v8 as duas barras têm a linha do esboço e a ligação é pelos nós (1 cm); sem ela,
+    pela linha de centro, com a folga de sempre (a linha de centro passa pelo centro de gravidade
+    da seção, fora do nó num U ou numa cantoneira)."""
+    barras = [c for c in g.corpos if c.e_barra]
+    pontas = {c.nome: _pontas_na_ordem(c) for c in barras}
+    resultado: dict[str, dict[str, list[str]]] = {}
+    for corpo in barras:
+        do_corpo: dict[str, list[str]] = {"início": [], "fim": []}
+        for rotulo, ponta in zip(("início", "fim"), pontas[corpo.nome], strict=True):
+            for outro in g.corpos:
+                if outro is corpo:
+                    continue
+                exata = corpo.esboco is not None and outro.esboco is not None
+                folga = TOLERANCIA_DO_NO_M if exata else TOLERANCIA_LIGACAO_M
+                a, b = pontas.get(outro.nome, (outro.inicio, outro.fim))
+                if _distancia_ponto_segmento(ponta, a, b) <= folga:
+                    do_corpo[rotulo].append(outro.nome)
+        resultado[corpo.nome] = do_corpo
+    return resultado
 
 
 # ---------------------------------------------------------------------------------------------

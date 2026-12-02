@@ -157,6 +157,14 @@ with st.container(border=True), secao_protegida("Esqueleto do modelo"):
             f":material/account_tree: {geometria.arquivo}"
             + (f" — {geometria.origem}" if geometria.origem else "")
         )
+        if geometria.eixo_vertical and geometria.eixo_vertical != eixo:
+            st.warning(
+                f"No SolidWorks, o plano Superior do modelo aponta para {geometria.eixo_vertical}, "
+                f"mas o projeto usa {eixo} como vertical (o eixo dos Esforços do modelo): com o "
+                "eixo errado, pilar vira viga e as chapas de piso não são achadas. Confira o eixo "
+                "da gravidade no Simulation e o eixo vertical em Esforços do modelo.",
+                icon=":material/warning:",
+            )
         with st.expander("Trocar o esqueleto (o modelo mudou no SolidWorks)"):
             _enviar_esqueleto("Novo …_esqueleto.csv da macro")
 

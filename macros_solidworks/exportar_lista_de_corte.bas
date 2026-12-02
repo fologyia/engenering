@@ -21,7 +21,7 @@
 ' sempre com virgula decimal, qualquer que seja a configuracao regional do Windows.
 Option Explicit
 
-Const VERSAO_DA_MACRO As String = "v7"
+Const VERSAO_DA_MACRO As String = "v8"
 Const DENSIDADE_ACO As Double = 7850#
 
 Dim nomes() As String
@@ -31,6 +31,17 @@ Dim arquivo As Integer
 Dim arquivoEsqueleto As Integer
 Dim problemas As String
 Dim totalProblemas As Long
+Dim swDoc As SldWorks.ModelDoc2
+Dim swMath As SldWorks.MathUtility
+Dim eixoVertical As String
+' As linhas de esboco de cada membro estrutural, lidas uma vez so (ler de novo a cada corpo
+' faz o SolidWorks reconstruir o membro outra vez).
+Dim membrosLidos() As String
+Dim membroPrimeiro() As Long
+Dim membroUltimo() As Long
+Dim totalMembros As Long
+Dim linhasLidas() As Double
+Dim totalLinhas As Long
 
 Sub main()
     Dim swApp As SldWorks.SldWorks
@@ -42,6 +53,8 @@ Sub main()
     arquivoEsqueleto = 0
     problemas = ""
     totalProblemas = 0
+    totalMembros = 0
+    totalLinhas = 0
 
     etapa = "abrir a peca"
     Set swApp = Application.SldWorks
@@ -58,6 +71,10 @@ Sub main()
         MsgBox "Salve a peca antes: os CSV saem na mesma pasta dela.", vbExclamation
         Exit Sub
     End If
+
+    Set swDoc = swModel
+    Set swMath = swApp.GetMathUtility
+    eixoVertical = EixoDoPlanoSuperior(swModel)
 
     etapa = "reconstruir a peca"
     swModel.ForceRebuild3 False
@@ -141,7 +158,9 @@ Sub main()
     Cabecalho arquivoEsqueleto, peca, configuracao, quando
     Print #arquivoEsqueleto, "CORPO;ITEM DA LISTA;DESCRICAO;FORMA;X1 (mm);Y1 (mm);Z1 (mm);" & _
         "X2 (mm);Y2 (mm);Z2 (mm);COMPRIMENTO (mm);SECAO A (mm);SECAO B (mm);VOLUME (cm3);" & _
-        "DIRECAO A X;DIRECAO A Y;DIRECAO A Z;CONTORNO (mm);ABERTURAS (mm);DIRECAO 1 X;DIRECAO 1 Y;DIRECAO 1 Z;DIRECAO 1 FOLGA (mm);PERFIL"
+        "DIRECAO A X;DIRECAO A Y;DIRECAO A Z;CONTORNO (mm);ABERTURAS (mm);DIRECAO 1 X;DIRECAO 1 Y;DIRECAO 1 Z;DIRECAO 1 FOLGA (mm);PERFIL;" & _
+        "ESBOCO X1 (mm);ESBOCO Y1 (mm);ESBOCO Z1 (mm);ESBOCO X2 (mm);ESBOCO Y2 (mm);ESBOCO Z2 (mm);MEMBRO;" & _
+        "NORMAL X;NORMAL Y;NORMAL Z;ESPESSURA (mm)"
 
     ' 5) Um item por linha na lista de corte; um corpo por linha no esqueleto.
     Dim vistos As Object
@@ -315,20 +334,38 @@ Sub Cabecalho(ByVal numeroDoArquivo As Integer, peca As String, configuracao As 
     Print #numeroDoArquivo, "PECA;" & Campo(peca)
     Print #numeroDoArquivo, "CONFIGURACAO;" & Campo(configuracao)
     Print #numeroDoArquivo, "DATA;" & Campo(quando)
+    ' O eixo para cima, pela normal do plano Superior (o programa confere com o do Simulation).
+    If eixoVertical <> "" Then Print #numeroDoArquivo, "EIXO_VERTICAL;" & Campo(eixoVertical)
 End Sub
 
 Sub EscreverCorpo(swCorpo As SldWorks.Body2, item As String, descricao As String, forma As String, _
     g() As Double, vMassa As Variant, perfil As String)
     Dim volumeTexto As String, contorno As String, aberturas As String
     Dim d1(2) As Double, folga As Double, direcaoUm As String
+    Dim nc(2) As Double, espessura As Double, normalTexto As String
+    Dim e(5) As Double, membro As String, esboco As String
     volumeTexto = ""
     If IsArray(vMassa) Then volumeTexto = Num(vMassa(3) * 1000000#, "0.0")
     contorno = ""
     aberturas = ""
+    normalTexto = ";;;"
     If forma = "CHAPA" Then
-        If Not ContornoDaChapa(swCorpo, contorno, aberturas) Then
+        If Not ContornoDaChapa(swCorpo, contorno, aberturas, nc, espessura) Then
             contorno = ""
             aberturas = ""
+        Else
+            normalTexto = Num(nc(0), "0.0000") & ";" & Num(nc(1), "0.0000") & ";" & _
+                Num(nc(2), "0.0000") & ";" & Num(espessura, "0.0")
+        End If
+    End If
+    ' A linha do esboco do membro estrutural (os nos do portico), quando o corpo veio de um.
+    esboco = ";;;;;;"
+    membro = ""
+    If forma <> "CHAPA" Then
+        If LinhaDoEsboco(swCorpo, g, e, membro) Then
+            esboco = Num(e(0) * 1000#, "0.0") & ";" & Num(e(1) * 1000#, "0.0") & ";" & _
+                Num(e(2) * 1000#, "0.0") & ";" & Num(e(3) * 1000#, "0.0") & ";" & _
+                Num(e(4) * 1000#, "0.0") & ";" & Num(e(5) * 1000#, "0.0") & ";"
         End If
     End If
     ' A direcao 1 do Simulation (so nas barras); sem ela, os quatro campos saem vazios.
@@ -346,8 +383,322 @@ Sub EscreverCorpo(swCorpo As SldWorks.Body2, item As String, descricao As String
         Num(g(6) * 1000#, "0.0") & ";" & Num(g(7) * 1000#, "0.0") & ";" & Num(g(8) * 1000#, "0.0") & ";" & _
         volumeTexto & ";" & _
         Num(g(9), "0.0000") & ";" & Num(g(10), "0.0000") & ";" & Num(g(11), "0.0000") & ";" & _
-        Campo(contorno) & ";" & Campo(aberturas) & ";" & direcaoUm & ";" & Campo(perfil)
+        Campo(contorno) & ";" & Campo(aberturas) & ";" & direcaoUm & ";" & Campo(perfil) & ";" & _
+        esboco & Campo(membro) & ";" & normalTexto
 End Sub
+
+Function EixoDoPlanoSuperior(swModel As SldWorks.ModelDoc2) As String
+    ' O segundo plano de referencia da arvore (Frontal, Superior, Direita): a normal dele e o
+    ' eixo para cima no modelo. So informativo: se a API falhar, sai vazio.
+    Dim swF As SldWorks.Feature, swPlano As SldWorks.RefPlane, vT As Variant, n As Long
+    Dim ax As Double, ay As Double, az As Double
+    On Error GoTo Falhou
+    EixoDoPlanoSuperior = ""
+    n = 0
+    Set swF = swModel.FirstFeature
+    Do While Not swF Is Nothing
+        If swF.GetTypeName2 = "RefPlane" Then
+            n = n + 1
+            If n = 2 Then
+                Set swPlano = swF.GetSpecificFeature2
+                vT = swPlano.Transform.ArrayData
+                ax = Abs(vT(6))
+                ay = Abs(vT(7))
+                az = Abs(vT(8))
+                If ay >= ax And ay >= az Then
+                    EixoDoPlanoSuperior = "Y"
+                ElseIf az >= ax Then
+                    EixoDoPlanoSuperior = "Z"
+                Else
+                    EixoDoPlanoSuperior = "X"
+                End If
+                Exit Function
+            End If
+        End If
+        Set swF = swF.GetNextFeature
+    Loop
+    Exit Function
+Falhou:
+    EixoDoPlanoSuperior = ""
+End Function
+
+Function LinhaDoEsboco(swCorpo As SldWorks.Body2, g() As Double, e() As Double, membro As String) As Boolean
+    ' O segmento de esboco que gerou o corpo (membro estrutural de soldagens), nos eixos do
+    ' modelo: e(0..2) e e(3..5), as pontas (os nos do portico). Escolhe, entre as linhas do
+    ' membro, a paralela ao corpo e mais perto dele (a ate uma secao de distancia: o esboco passa
+    ' pelo ponto de perfuracao do perfil). Corpo movido ou copiado depois: nenhuma bate, sai vazio.
+    Dim vFeats As Variant, k As Long, swF As SldWorks.Feature, m As Long
+    Dim p1(2) As Double, p2(2) As Double, melhor As Double, d As Double, limite As Double
+    Dim i As Long, n As Long
+    On Error GoTo Falhou
+    LinhaDoEsboco = False
+    membro = ""
+    melhor = -1#
+    limite = g(7) + 0.05
+    vFeats = swCorpo.GetFeatures
+    If Not IsArray(vFeats) Then Exit Function
+    For k = 0 To UBound(vFeats)
+        Set swF = vFeats(k)
+        If swF.GetTypeName2 = "WeldMemberFeat" Then
+            m = LinhasDoMembro(swF)
+            If m >= 0 Then
+                For n = membroPrimeiro(m) To membroUltimo(m)
+                    For i = 0 To 2
+                        p1(i) = linhasLidas(6 * n + i)
+                        p2(i) = linhasLidas(6 * n + 3 + i)
+                    Next i
+                    d = DistanciaAoCorpo(p1, p2, g)
+                    If d >= 0# And d <= limite And (melhor < 0# Or d < melhor) Then
+                        melhor = d
+                        For i = 0 To 2
+                            e(i) = p1(i)
+                            e(i + 3) = p2(i)
+                        Next i
+                        membro = swF.Name
+                    End If
+                Next n
+            End If
+        End If
+    Next k
+    LinhaDoEsboco = (melhor >= 0#)
+    Exit Function
+Falhou:
+    LinhaDoEsboco = False
+End Function
+
+Function LinhasDoMembro(swF As SldWorks.Feature) As Long
+    ' O indice do membro na lista dos ja lidos (as linhas dele em linhasLidas); le na primeira
+    ' vez. Primeiro pelos esbocos de que o membro depende (nao reconstroi nada); so se nao achar
+    ' linha ali, pelos grupos do membro (abre a definicao: reconstroi, mas uma vez por membro).
+    ' -1 se nao deu para ler.
+    Dim m As Long, primeiro As Long
+    On Error GoTo Falhou
+    LinhasDoMembro = -1
+    For m = 0 To totalMembros - 1
+        If membrosLidos(m) = swF.Name Then
+            LinhasDoMembro = m
+            Exit Function
+        End If
+    Next m
+    primeiro = totalLinhas
+    LinhasDosEsbocosPais swF
+    If totalLinhas = primeiro Then LinhasDosGrupos swF
+    ReDim Preserve membrosLidos(totalMembros)
+    ReDim Preserve membroPrimeiro(totalMembros)
+    ReDim Preserve membroUltimo(totalMembros)
+    membrosLidos(totalMembros) = swF.Name
+    membroPrimeiro(totalMembros) = primeiro
+    membroUltimo(totalMembros) = totalLinhas - 1
+    LinhasDoMembro = totalMembros
+    totalMembros = totalMembros + 1
+    Exit Function
+Falhou:
+    LinhasDoMembro = -1
+End Function
+
+Sub GuardarLinha(swSeg As SldWorks.SketchSegment)
+    Dim p1(2) As Double, p2(2) As Double, i As Long
+    On Error GoTo Falhou
+    If swSeg.ConstructionGeometry Then Exit Sub
+    If Not PontasDaLinha(swSeg, p1, p2) Then Exit Sub
+    ReDim Preserve linhasLidas(6 * totalLinhas + 5)
+    For i = 0 To 2
+        linhasLidas(6 * totalLinhas + i) = p1(i)
+        linhasLidas(6 * totalLinhas + 3 + i) = p2(i)
+    Next i
+    totalLinhas = totalLinhas + 1
+Falhou:
+End Sub
+
+Sub LinhasDosEsbocosPais(swF As SldWorks.Feature)
+    ' As linhas (nao de construcao) dos esbocos 2D e 3D de que o membro depende.
+    Dim vPais As Variant, k As Long, swPai As SldWorks.Feature, swEsboco As SldWorks.Sketch
+    Dim vSeg As Variant, s As Long, tipo As String
+    On Error GoTo Falhou
+    vPais = swF.GetParents
+    If Not IsArray(vPais) Then Exit Sub
+    For k = 0 To UBound(vPais)
+        Set swPai = vPais(k)
+        tipo = swPai.GetTypeName2
+        If tipo = "ProfileFeature" Or tipo = "3DProfileFeature" Then
+            Set swEsboco = swPai.GetSpecificFeature2
+            If Not swEsboco Is Nothing Then
+                vSeg = swEsboco.GetSketchSegments
+                If IsArray(vSeg) Then
+                    For s = 0 To UBound(vSeg)
+                        GuardarLinha vSeg(s)
+                    Next s
+                End If
+            End If
+        End If
+    Next k
+Falhou:
+End Sub
+
+Sub LinhasDosGrupos(swF As SldWorks.Feature)
+    ' Os segmentos dos grupos do membro (abre e fecha a definicao: o SolidWorks reconstroi).
+    Dim swDados As Object, vGrupos As Variant, j As Long, swGrupo As Object
+    Dim vSeg As Variant, s As Long
+    On Error Resume Next
+    Set swDados = Nothing
+    Set swDados = swF.GetDefinition
+    If swDados Is Nothing Then Exit Sub
+    swDados.AccessSelections swDoc, Nothing
+    vGrupos = Empty
+    vGrupos = swDados.Groups
+    On Error GoTo Erro
+    If IsArray(vGrupos) Then
+        For j = 0 To UBound(vGrupos)
+            Set swGrupo = vGrupos(j)
+            vSeg = swGrupo.Segments
+            If IsArray(vSeg) Then
+                For s = 0 To UBound(vSeg)
+                    GuardarLinha vSeg(s)
+                Next s
+            End If
+        Next j
+    End If
+Fechar:
+    On Error Resume Next
+    swDados.ReleaseSelectionAccess
+    Exit Sub
+Erro:
+    Resume Fechar
+End Sub
+
+Function PontasDaLinha(swSeg As SldWorks.SketchSegment, p1() As Double, p2() As Double) As Boolean
+    ' As pontas de uma linha de esboco nos eixos do modelo (m); arco ou spline: False.
+    Dim swLinha As SldWorks.SketchLine, swEsboco As SldWorks.Sketch
+    Dim swA As SldWorks.SketchPoint, swB As SldWorks.SketchPoint
+    Dim swXf As SldWorks.MathTransform, swP As SldWorks.MathPoint, v As Variant
+    Dim coord(2) As Double
+    On Error GoTo Falhou
+    PontasDaLinha = False
+    If swSeg.GetType <> swSketchLINE Then Exit Function
+    Set swLinha = swSeg
+    Set swEsboco = swSeg.GetSketch
+    Set swA = swLinha.GetStartPoint2
+    Set swB = swLinha.GetEndPoint2
+    p1(0) = swA.X: p1(1) = swA.Y: p1(2) = swA.Z
+    p2(0) = swB.X: p2(1) = swB.Y: p2(2) = swB.Z
+    If Not swEsboco.Is3D Then
+        Set swXf = swEsboco.ModelToSketchTransform.Inverse
+        coord(0) = p1(0): coord(1) = p1(1): coord(2) = p1(2)
+        Set swP = swMath.CreatePoint(coord)
+        v = swP.MultiplyTransform(swXf).ArrayData
+        p1(0) = v(0): p1(1) = v(1): p1(2) = v(2)
+        coord(0) = p2(0): coord(1) = p2(1): coord(2) = p2(2)
+        Set swP = swMath.CreatePoint(coord)
+        v = swP.MultiplyTransform(swXf).ArrayData
+        p2(0) = v(0): p2(1) = v(1): p2(2) = v(2)
+    End If
+    PontasDaLinha = True
+    Exit Function
+Falhou:
+    PontasDaLinha = False
+End Function
+
+Function DistanciaAoCorpo(p1() As Double, p2() As Double, g() As Double) As Double
+    ' Distancia (m) do meio do corpo a reta do segmento; -1 se nao sao paralelos ou se o meio do
+    ' corpo cai fora do segmento.
+    Dim sx As Double, sy As Double, sz As Double, ls As Double, cosseno As Double
+    Dim mx As Double, my As Double, mz As Double, t As Double
+    Dim dx As Double, dy As Double, dz As Double
+    DistanciaAoCorpo = -1#
+    sx = p2(0) - p1(0): sy = p2(1) - p1(1): sz = p2(2) - p1(2)
+    ls = Sqr(sx * sx + sy * sy + sz * sz)
+    If ls <= 0# Or g(6) <= 0# Then Exit Function
+    cosseno = Abs(sx * (g(3) - g(0)) + sy * (g(4) - g(1)) + sz * (g(5) - g(2))) / (ls * g(6))
+    If cosseno < 0.99 Then Exit Function
+    mx = (g(0) + g(3)) / 2# - p1(0)
+    my = (g(1) + g(4)) / 2# - p1(1)
+    mz = (g(2) + g(5)) / 2# - p1(2)
+    t = (mx * sx + my * sy + mz * sz) / (ls * ls)
+    If t < 0# Or t > 1# Then Exit Function
+    dx = mx - t * sx: dy = my - t * sy: dz = mz - t * sz
+    DistanciaAoCorpo = Sqr(dx * dx + dy * dy + dz * dz)
+End Function
+
+Function EixoPelasFaces(swCorpo As SldWorks.Body2, ax() As Double, s1() As Double) As Boolean
+    ' O eixo de um perfil pelas faces: as faces laterais (planas e cilindricas) sao todas
+    ' paralelas ao eixo, entao o eixo e a direcao com menos normal de face (o autovetor menor de
+    ' soma area x n x nT). Vale para cantoneira, peca curta e ponta cortada em angulo, que a nuvem
+    ' de vertices entorta. s1: a normal da maior face plana lateral (uma direcao da secao).
+    Dim vFaces As Variant, k As Long, swFace As SldWorks.Face2, swSup As SldWorks.Surface
+    Dim vN As Variant, vC As Variant, area As Double, m(2, 2) As Double, v(2, 2) As Double
+    Dim i As Long, j As Long, menor As Long, traco As Double, maior As Double
+    Dim nb(2) As Double, temNb As Boolean, d As Double, tamanho As Double
+    On Error GoTo Falhou
+    EixoPelasFaces = False
+    vFaces = swCorpo.GetFaces
+    If Not IsArray(vFaces) Then Exit Function
+    For k = 0 To UBound(vFaces)
+        Set swFace = vFaces(k)
+        Set swSup = swFace.GetSurface
+        If Not swSup Is Nothing Then
+            area = swFace.GetArea
+            If swSup.IsPlane Then
+                vN = swFace.Normal
+                For i = 0 To 2
+                    For j = 0 To 2
+                        m(i, j) = m(i, j) + area * vN(i) * vN(j)
+                    Next j
+                Next i
+            ElseIf swSup.IsCylinder Then
+                vC = swSup.CylinderParams
+                For i = 0 To 2
+                    For j = 0 To 2
+                        d = 0#
+                        If i = j Then d = 1#
+                        m(i, j) = m(i, j) + area * (d - vC(3 + i) * vC(3 + j))
+                    Next j
+                Next i
+            End If
+        End If
+    Next k
+    traco = m(0, 0) + m(1, 1) + m(2, 2)
+    If traco <= 0# Then Exit Function
+    Jacobi m, v
+    menor = 0
+    If m(1, 1) < m(menor, menor) Then menor = 1
+    If m(2, 2) < m(menor, menor) Then menor = 2
+    If m(menor, menor) > 0.1 * traco Then Exit Function
+    ax(0) = v(0, menor): ax(1) = v(1, menor): ax(2) = v(2, menor)
+    ' A maior face plana lateral (normal perpendicular ao eixo).
+    maior = 0#
+    temNb = False
+    For k = 0 To UBound(vFaces)
+        Set swFace = vFaces(k)
+        Set swSup = swFace.GetSurface
+        If Not swSup Is Nothing Then
+            If swSup.IsPlane Then
+                vN = swFace.Normal
+                If Abs(vN(0) * ax(0) + vN(1) * ax(1) + vN(2) * ax(2)) < 0.05 Then
+                    area = swFace.GetArea
+                    If area > maior Then
+                        maior = area
+                        nb(0) = vN(0): nb(1) = vN(1): nb(2) = vN(2)
+                        temNb = True
+                    End If
+                End If
+            End If
+        End If
+    Next k
+    If Not temNb Then
+        ' Tubo redondo: qualquer direcao da secao serve.
+        j = (menor + 1) Mod 3
+        nb(0) = v(0, j): nb(1) = v(1, j): nb(2) = v(2, j)
+    End If
+    d = nb(0) * ax(0) + nb(1) * ax(1) + nb(2) * ax(2)
+    s1(0) = nb(0) - d * ax(0): s1(1) = nb(1) - d * ax(1): s1(2) = nb(2) - d * ax(2)
+    tamanho = Sqr(s1(0) * s1(0) + s1(1) * s1(1) + s1(2) * s1(2))
+    If tamanho <= 0.000001 Then Exit Function
+    s1(0) = s1(0) / tamanho: s1(1) = s1(1) / tamanho: s1(2) = s1(2) / tamanho
+    EixoPelasFaces = True
+    Exit Function
+Falhou:
+    EixoPelasFaces = False
+End Function
 
 Function DirecaoDaSecao(swCorpo As SldWorks.Body2, g() As Double, d1() As Double, folga As Double) As Boolean
     ' A direcao 1 do Simulation: paralela a aresta reta mais longa da secao (ajuda do SOLIDWORKS,
@@ -454,9 +805,11 @@ Falhou:
     DirecaoDaSecao = False
 End Function
 
-Function ContornoDaChapa(swCorpo As SldWorks.Body2, contorno As String, aberturas As String) As Boolean
+Function ContornoDaChapa(swCorpo As SldWorks.Body2, contorno As String, aberturas As String, _
+    nc() As Double, espessura As Double) As Boolean
     ' O contorno da face plana maior da chapa (o laco externo) e as aberturas (os lacos internos),
-    ' em mm: "x y z | x y z | ...", aberturas separadas por "||".
+    ' em mm: "x y z | x y z | ...", aberturas separadas por "||"; a normal dessa face (unitaria)
+    ' e a espessura da chapa nessa direcao (mm).
     Dim vFaces As Variant, k As Long, swFace As SldWorks.Face2, area As Double, maior As Double
     Dim swMaior As SldWorks.Face2, swSuperficie As SldWorks.Surface
     Dim vLacos As Variant, swLaco As SldWorks.Loop2, texto As String
@@ -481,6 +834,10 @@ Function ContornoDaChapa(swCorpo As SldWorks.Body2, contorno As String, abertura
         End If
     Next k
     If swMaior Is Nothing Then Exit Function
+    Dim vNormal As Variant
+    vNormal = swMaior.Normal
+    nc(0) = vNormal(0): nc(1) = vNormal(1): nc(2) = vNormal(2)
+    espessura = Extensao(swCorpo, nc(0), nc(1), nc(2))
     vLacos = swMaior.GetLoops
     If Not IsArray(vLacos) Then Exit Function
     For k = 0 To UBound(vLacos)
@@ -675,7 +1032,49 @@ Function Geometria(swCorpo As SldWorks.Body2, vMassa As Variant, g() As Double, 
     g(9) = v(0, segunda)
     g(10) = v(1, segunda)
     g(11) = v(2, segunda)
+    forma = FormaPelasMedidas(g)
+    If forma <> "CHAPA" Then
+        ' Barra e bloco: o eixo pelas faces (v8) no lugar da nuvem de vertices.
+        Dim ax(2) As Double, s1(2) As Double, s2(2) As Double, m1 As Double, m2 As Double
+        Dim a0 As Double, a1 As Double, centro(2) As Double
+        If EixoPelasFaces(swCorpo, ax, s1) Then
+            centro(0) = cx: centro(1) = cy: centro(2) = cz
+            s2(0) = ax(1) * s1(2) - ax(2) * s1(1)
+            s2(1) = ax(2) * s1(0) - ax(0) * s1(2)
+            s2(2) = ax(0) * s1(1) - ax(1) * s1(0)
+            a1 = Extremo(swCorpo, ax(0), ax(1), ax(2), cx, cy, cz)
+            a0 = -Extremo(swCorpo, -ax(0), -ax(1), -ax(2), cx, cy, cz)
+            m1 = Extremo(swCorpo, s1(0), s1(1), s1(2), cx, cy, cz) + _
+                Extremo(swCorpo, -s1(0), -s1(1), -s1(2), cx, cy, cz)
+            m2 = Extremo(swCorpo, s2(0), s2(1), s2(2), cx, cy, cz) + _
+                Extremo(swCorpo, -s2(0), -s2(1), -s2(2), cx, cy, cz)
+            If a1 - a0 > 0# Then
+                For k = 0 To 2
+                    g(k) = centro(k) + a0 * ax(k)
+                    g(k + 3) = centro(k) + a1 * ax(k)
+                Next k
+                g(6) = a1 - a0
+                If m1 >= m2 Then
+                    g(7) = m1: g(8) = m2
+                    g(9) = s1(0): g(10) = s1(1): g(11) = s1(2)
+                Else
+                    g(7) = m2: g(8) = m1
+                    g(9) = s2(0): g(10) = s2(1): g(11) = s2(2)
+                End If
+                forma = FormaPelasMedidas(g)
+                If forma = "CHAPA" Then forma = "BLOCO"
+            End If
+        End If
+    End If
+    Geometria = True
+    Exit Function
+Falhou:
+    Geometria = False
+End Function
+
+Function FormaPelasMedidas(g() As Double) As String
     ' Chapa: muito fina para a largura (piso, gusset, chapa de base); barra: comprida para a secao.
+    Dim forma As String
     If g(8) <= 0.1 * g(7) And g(6) < 6# * g(7) Then
         forma = "CHAPA"
     ElseIf g(6) >= 2# * g(7) Then
@@ -685,10 +1084,7 @@ Function Geometria(swCorpo As SldWorks.Body2, vMassa As Variant, g() As Double, 
     Else
         forma = "BLOCO"
     End If
-    Geometria = True
-    Exit Function
-Falhou:
-    Geometria = False
+    FormaPelasMedidas = forma
 End Function
 
 Sub AcrescentarPonto(px() As Double, py() As Double, pz() As Double, n As Long, _
