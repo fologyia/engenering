@@ -50,6 +50,10 @@ TOLERANCIA_DA_ESCADA_GRAUS = 2.0  # medida do modelo (pontas cortadas, arredonda
 LARGURA_MINIMA_DA_ESCADA_M = 0.50
 LARGURA_MAXIMA_DA_ESCADA_M = 1.60
 COMPRIMENTO_MINIMO_DA_LONGARINA_M = 1.0
+#: Ponta a mais que isto das pontas de um pilar está no meio dele (onde a mão-francesa morre).
+MEIO_DO_PILAR_M = 0.20
+#: As duas longarinas de um lance começam e terminam na mesma altura (com esta folga).
+MESMO_NIVEL_DO_LANCE_M = 0.20
 PREFIXO_DO_LANCE = "Lance entre "
 COS_PARALELA = 0.1  # viga quase paralela ao plano da chapa
 FOLGA_M = 0.06  # entre a linha de centro da viga e a chapa, além da altura da seção
@@ -379,7 +383,45 @@ def _cantoneira(corpo: ld.CorpoDoModelo) -> bool:
     return bool(re.match(r"^(L\s*\d|2L|PERFIL L|CANTONEIRA)", texto)) or "ABAS IGUAIS" in texto
 
 
-def _pode_ser_longarina(corpo: ld.CorpoDoModelo, eixo_vertical: str) -> bool:
+def _morre_num_pilar(
+    g: ld.GeometriaDoModelo,
+    corpo: ld.CorpoDoModelo,
+    ligacoes: Mapping[str, Mapping[str, Sequence[str]]],
+    eixo_vertical: str,
+) -> bool:
+    """Uma das pontas morre no meio de um pilar, sem viga nem chapa ali: é o jeito da
+    mão-francesa (do pilar até a viga, dentro do pórtico). A longarina se apoia em viga, piso,
+    patamar ou na base; nunca só no meio de um pilar."""
+    for rotulo, ponta in zip(("início", "fim"), ld._pontas_na_ordem(corpo), strict=True):
+        tocadas = [g.corpo(n) for n in ligacoes.get(corpo.nome, {}).get(rotulo, ())]
+        no_meio_do_pilar = False
+        apoio_de_verdade = False
+        for outro in tocadas:
+            if outro is None:
+                continue
+            if not outro.e_barra:
+                apoio_de_verdade = True  # chapa (piso, patamar)
+                continue
+            tipo = ld.tipo_pela_geometria(outro, eixo_vertical)[0]
+            if tipo == ld.TIPO_PILAR:
+                a, b = ld._pontas_na_ordem(outro)
+                if min(math.dist(ponta, a), math.dist(ponta, b)) > MEIO_DO_PILAR_M:
+                    no_meio_do_pilar = True
+                else:
+                    apoio_de_verdade = True  # no nó do pilar com a viga
+            elif tipo == ld.TIPO_VIGA:
+                apoio_de_verdade = True
+        if no_meio_do_pilar and not apoio_de_verdade:
+            return True
+    return False
+
+
+def _pode_ser_longarina(
+    corpo: ld.CorpoDoModelo,
+    eixo_vertical: str,
+    g: ld.GeometriaDoModelo | None = None,
+    ligacoes: Mapping[str, Mapping[str, Sequence[str]]] | None = None,
+) -> bool:
     if not corpo.e_barra or corpo.comprimento_m < COMPRIMENTO_MINIMO_DA_LONGARINA_M:
         return False
     eixo = tv._unitario(corpo.vetor)
@@ -391,7 +433,20 @@ def _pode_ser_longarina(corpo: ld.CorpoDoModelo, eixo_vertical: str) -> bool:
     declarado = ld.papel_declarado(corpo, eixo_vertical)
     if declarado is not None and declarado.vale and declarado.papel.tipo:
         return declarado.papel is pn.LONGARINA  # o nome diz (LG- sim; C-, MF- não)
-    return not _cantoneira(corpo)  # diagonal de cantoneira não é longarina
+    if _cantoneira(corpo):
+        return False  # diagonal de cantoneira não é longarina
+    if (
+        g is not None
+        and ligacoes is not None
+        and _morre_num_pilar(g, corpo, ligacoes, eixo_vertical)
+    ):
+        return False  # mão-francesa: sai do meio de um pilar
+    return True
+
+
+def _alturas(corpo: ld.CorpoDoModelo, iv: int) -> tuple[float, float]:
+    a, b = ld._pontas_na_ordem(corpo)
+    return min(a[iv], b[iv]), max(a[iv], b[iv])
 
 
 def _meio(a: Ponto3, b: Ponto3) -> Ponto3:
@@ -412,8 +467,13 @@ def lances_sem_chapa(
         if e_escada(c.inclinacao_graus)
         for corpo, _, _ in vigas_que_apoiam(g, c)
     }
+    todas_as_ligacoes = ld.ligacoes(g)
+    iv = ld._indice_vertical(eixo_vertical)
     candidatas = [
-        c for c in g.corpos if c.nome not in ja_com_chapa and _pode_ser_longarina(c, eixo_vertical)
+        c
+        for c in g.corpos
+        if c.nome not in ja_com_chapa
+        and _pode_ser_longarina(c, eixo_vertical, g, todas_as_ligacoes)
     ]
     pares: list[tuple[float, ld.CorpoDoModelo, ld.CorpoDoModelo]] = []
     for i, a in enumerate(candidatas):
@@ -429,6 +489,12 @@ def lances_sem_chapa(
                 continue
             if abs(tv._dot(perpendicular, cima)) > 0.15 * largura:
                 continue  # uma em cima da outra: não é lance
+            (baixo_a, alto_a), (baixo_b, alto_b) = _alturas(a, iv), _alturas(b, iv)
+            if (
+                abs(baixo_a - baixo_b) > MESMO_NIVEL_DO_LANCE_M
+                or abs(alto_a - alto_b) > MESMO_NIVEL_DO_LANCE_M
+            ):
+                continue  # o lance liga os mesmos dois níveis nas duas longarinas
             sentido = 1.0 if tv._dot(ua, ub) > 0 else -1.0
             ta = (0.0, a.comprimento_m)
             tb = sorted(tv._dot(tv._sub(p, a.inicio), ua) for p in (b.inicio, b.fim))
