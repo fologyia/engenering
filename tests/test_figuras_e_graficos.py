@@ -133,7 +133,8 @@ def test_resultados_do_modelo_aproveitamento_esforcos_deformada_e_bases():
     assert verificadas["2"]["aproveitamento"] == 1.2 and verificadas["2"]["codigo"] == "3/1"
     est = fm.da_estrutura_do_robot(modelo)
     assert fm.aproveitamento_3d(est, {"1": 0.35, "2": 1.2})[:4] == b"\x89PNG"
-    secoes = me.aproveitamento_das_barras(modelo, est, verificadas)
+    fonte = me.fonte_do_robot(modelo)
+    secoes = me.aproveitamento_das_barras(fonte, verificadas)
     assert [s["titulo"] for s in secoes][0] == "Aproveitamento das barras"
     dados = robot.dados_do_modelo(modelo)
     if "3/1" in dados.casos:
@@ -142,7 +143,7 @@ def test_resultados_do_modelo_aproveitamento_esforcos_deformada_e_bases():
     deslocados = {"2": (5.0, 0.0, 0.0), "3": (5.0, 0.0, -1.0)}
     assert fm.deformada(est, deslocados, modelo["nos"])[:4] == b"\x89PNG"
     assert fm.deformada(est, {}, modelo["nos"]) is None
-    bases = me.fundacoes(modelo, est)
+    bases = me.fundacoes(fonte)
     assert bases and len(_imagens(bases[0]["blocos"])) == 2  # plano de bases + gráfico
     capitulos = me.capitulos(projeto)
     assert capitulos["fundacoes"] and any(

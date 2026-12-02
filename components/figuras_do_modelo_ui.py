@@ -59,12 +59,12 @@ def _bases(chave: str, _modelo: Mapping[str, Any]) -> list[tuple[bytes, str]]:
     from core import memorial_estrutura as me
 
     del chave
-    est = fm.da_estrutura_do_robot(_modelo)
-    if est is None:
+    fonte = me.fonte_do_robot(_modelo)
+    if fonte is None:
         return []
     return [
         (b["png"], str(b.get("legenda") or ""))
-        for s in me.fundacoes(_modelo, est)
+        for s in me.fundacoes(fonte)
         for b in s["blocos"]
         if b.get("tipo") == "imagem" and b.get("png")
     ]

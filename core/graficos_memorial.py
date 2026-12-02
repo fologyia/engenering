@@ -245,7 +245,9 @@ def grafico_de_colunas(
     while marca <= vmax:
         y = y_de(marca)
         d.line([(x0, y), (x1, y)], fill=_GRADE, width=ESC)
-        d.text((x0 - 6 * ESC, y), f"{marca:g}".replace(".", ","), fill=_FRACO, font=fonte_pequena,
+        # A soma do passo acumula erro de ponto flutuante (o zero saía "-2,77556e-16").
+        rotulo = "0" if abs(marca) < passo / 2 else f"{round(marca / passo) * passo:.10g}"
+        d.text((x0 - 6 * ESC, y), rotulo.replace(".", ","), fill=_FRACO, font=fonte_pequena,
                anchor="rm")  # fmt: skip
         marca += passo
     d.line([(x0, y_de(0.0)), (x1, y_de(0.0))], fill=_CONTORNO, width=ESC)

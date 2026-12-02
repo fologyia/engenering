@@ -9,8 +9,10 @@
 * as barras de um grupo (pilares, vigas, contraventamentos) destacadas e numeradas.
 
 Tudo sai em PNG pelo núcleo da cena 3D (:mod:`core.cena_3d`, :mod:`core.cena_3d_png`). Os dados vêm
-do modelo do Robot gravado no projeto (nós, barras, seções, cargas). Uma figura que não dá para
-desenhar devolve ``None``: o memorial segue sem ela.
+do modelo gravado no projeto: o do Robot (nós, barras, seções, cargas) ou o do SolidWorks (o
+esqueleto da macro com os esforços do Simulation, :func:`da_estrutura_do_solidworks`). As duas
+fontes viram a mesma :class:`Estrutura` (eixos globais com Z para cima, em metros), e as figuras
+saem iguais. Uma figura que não dá para desenhar devolve ``None``: o memorial segue sem ela.
 
 Sem Streamlit.
 """
@@ -18,6 +20,7 @@ Sem Streamlit.
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -49,11 +52,14 @@ class Barra:
     numero: str
     inicio: c3.Ponto
     fim: c3.Ponto
-    secao: str  # o nome no Robot
+    secao: str  # o nome no programa de análise
     perfil: str  # o nome no catálogo do programa ("" quando não reconhecido)
     material: str
     tipo: str = ""  # Pilar, Viga, Contraventamento…
     gama: float | None = None
+    nome: str = ""  # SolidWorks: a viga do Simulation ("Viga-12(…)"), o nome nos registros
+    corpo: str = ""  # SolidWorks: o corpo do esqueleto, o nome no plano de cargas
+    alma: c3.Ponto | None = None  # direção da alma (SolidWorks), para desenhar o perfil girado
 
     @property
     def comprimento(self) -> float:
@@ -113,10 +119,119 @@ def da_estrutura_do_robot(modelo: Mapping[str, Any]) -> Estrutura | None:
         ponto = nos.get(str(no))
         if ponto:
             apoios.append((str(no), tuple(float(v) for v in ponto), vinculos.get(str(no), "")))
+    return _estrutura(barras, apoios, str(modelo.get("nome") or ""))  # type: ignore[arg-type]
+
+
+def _estrutura(
+    barras: list[Barra], apoios: Sequence[tuple[str, c3.Ponto, str]], nome: str
+) -> Estrutura:
     barras.sort(key=_ordem_da_barra)
     secoes = list(dict.fromkeys(b.secao for b in barras))
     cores = {s: CORES_DAS_SECOES[i % len(CORES_DAS_SECOES)] for i, s in enumerate(secoes)}
-    return Estrutura(tuple(barras), tuple(apoios), str(modelo.get("nome") or ""), cores)  # type: ignore[arg-type]
+    return Estrutura(tuple(barras), tuple(apoios), nome, cores)
+
+
+_NUMERO_DA_VIGA = re.compile(r"^[^\W\d_]+-(\d+)(?:\W|$)")
+_ORDEM_DOS_TIPOS = {"Pilar": 0, "Viga": 1, "Contraventamento": 2}
+
+
+def da_estrutura_do_solidworks(projeto: Mapping[str, Any]) -> Estrutura | None:
+    """A estrutura do modelo do SolidWorks gravado no projeto: o esqueleto da macro (pontas,
+    perfis e alma de cada corpo) com o que a página Esforços do modelo diz de cada barra (perfil,
+    tipo e aço). ``None`` sem o esqueleto.
+
+    Cada barra leva o número da viga do Simulation ("Viga-12(…)" → 12), o mesmo que aparece nos
+    resultados e nos registros; se os números não servirem (faltando ou repetidos), as barras são
+    numeradas em ordem (pilares, vigas, contraventamentos; de baixo para cima). Com os esforços
+    importados, só entram os corpos que o Simulation calculou. Os eixos vão para a planta (Z para
+    cima), como no Robot."""
+    from core import cena_do_modelo as cm
+    from core import esforcos_modelo as em
+    from core import leitura_do_modelo as ld
+    from core import vento_por_barras as vpb
+
+    g = ld.geometria_do_projeto(projeto)
+    dados = em.esforcos_do_projeto(projeto)
+    corpos = cm._corpos(g)
+    if not corpos:
+        return None
+    eixo = dados.eixo_vertical or "Y"
+    do_simulation = cm.Nomes.do_projeto(g, dados).do_simulation
+    if do_simulation and len(do_simulation) >= len(corpos) / 2:
+        corpos = {nome: c for nome, c in corpos.items() if nome in do_simulation}
+    perfis = ld.perfis_do_esqueleto(g)
+    fichas = []
+    for nome, corpo in corpos.items():
+        viga = do_simulation.get(nome, "")
+        cfg = dados.membros.get(viga) if viga else None
+        tipo = cfg.tipo if cfg and cfg.tipo not in ("", "—") else ""
+        tipo = tipo or ld.tipo_pela_geometria(corpo, eixo)[0]
+        perfil = (cfg.perfil if cfg else "") or perfis.get(nome, ("", ""))[0]
+        aco = (cfg.aco if cfg else "") or dados.parametros_do_tipo(tipo).aco
+        a, b = vpb.para_a_planta(corpo.inicio, eixo), vpb.para_a_planta(corpo.fim, eixo)
+        alma = vpb.para_a_planta(corpo.direcao_secao, eixo) if corpo.direcao_secao else None
+        fichas.append((viga, nome, a, b, perfil or corpo.descricao or "—", perfil, aco, tipo, alma))
+    numeros = [_NUMERO_DA_VIGA.match(f[0]) for f in fichas]
+    if all(numeros) and len({m[1] for m in numeros if m}) == len(fichas):
+        rotulos = [str(int(m[1])) for m in numeros if m]
+    else:
+        ordem = sorted(
+            range(len(fichas)),
+            key=lambda i: (
+                _ORDEM_DOS_TIPOS.get(fichas[i][7], 3),
+                round(min(fichas[i][2][2], fichas[i][3][2]), 2),
+                round(fichas[i][2][0], 2),
+                round(fichas[i][2][1], 2),
+            ),
+        )
+        rotulos = [""] * len(fichas)
+        for k, i in enumerate(ordem, start=1):
+            rotulos[i] = str(k)
+    barras = [
+        Barra(numero, a, b, secao, perfil, aco, tipo, None, viga or nome, nome, alma)
+        for numero, (viga, nome, a, b, secao, perfil, aco, tipo, alma) in zip(
+            rotulos, fichas, strict=True
+        )
+    ]
+    return _estrutura(
+        barras, _apoios_do_solidworks(projeto, barras), str(projeto.get("nome") or "")
+    )
+
+
+def _apoios_do_solidworks(
+    projeto: Mapping[str, Any], barras: Sequence[Barra]
+) -> list[tuple[str, c3.Ponto, str]]:
+    """Os pés das Reações nas bases (A1, A2…) com o vínculo lido dos momentos da macro; sem elas,
+    o pé de cada pilar que chega ao nível mais baixo."""
+    from core import reacoes_nas_bases as rb
+    from core import vento_por_barras as vpb
+
+    vinculos = {"engastado": "engastado", "articulado": "rotulado", "rotulado": "rotulado"}
+    try:
+        r = rb.do_projeto(projeto)
+    except (ArithmeticError, KeyError, TypeError, ValueError):
+        r = None
+    if r is not None and any(pe.ponto is not None for pe in r.pes):
+        return [
+            (
+                pe.rotulo,
+                vpb.para_a_planta(pe.ponto, r.eixo_vertical),
+                vinculos.get(pe.comportamento, ""),
+            )
+            for pe in r.pes
+            if pe.ponto is not None
+        ]
+    if not barras:
+        return []
+    z0 = min(min(b.inicio[2], b.fim[2]) for b in barras)
+    pes: dict[tuple[float, float], c3.Ponto] = {}
+    for b in barras:
+        if b.tipo != "Pilar":
+            continue
+        pe = b.inicio if b.inicio[2] <= b.fim[2] else b.fim
+        if abs(pe[2] - z0) <= TOLERANCIA_M:
+            pes.setdefault((round(pe[0], 2), round(pe[1], 2)), pe)
+    return [(f"A{k}", p, "") for k, p in enumerate(pes.values(), start=1)]
 
 
 # ---------------------------------------------------------------------------------------------
@@ -194,7 +309,7 @@ def _barra_da_cena(
         b.inicio,
         b.fim,
         _secao(b) if perfil_real else None,
-        None,
+        b.alma if perfil_real else None,
         cor,
         rotulo,
         destaque,
@@ -426,12 +541,15 @@ def cargas_do_caso(
     *,
     vento: str = "",
     rotulos: int = 16,
+    pontuais: Sequence[tuple[str, Sequence[float]]] = (),
 ) -> bytes | None:
     """O caso com o pente de setas em cada barra carregada e o valor (kN/m, eixos globais).
 
-    ``vento`` ("X+", "Y−"…) acrescenta a seta larga com a direção do vento ao lado do modelo."""
+    ``vento`` ("X+", "Y−"…) acrescenta a seta larga com a direção do vento ao lado do modelo;
+    ``pontuais`` (barra, kN) são forças concentradas, desenhadas no meio da barra."""
     carregadas = [(b, v) for b, v in cargas if math.hypot(*v) > 1e-6]
-    if not carregadas:
+    concentradas = [(b, v) for b, v in pontuais if math.hypot(*v) > 1e-6]
+    if not carregadas and not concentradas:
         return None
     por_numero = {b.numero: b for b in est.barras}
     # Os maiores valores ganham rótulo; os outros ficam só com as setas.
@@ -452,7 +570,16 @@ def cargas_do_caso(
                 COR_DA_CARGA,
             )
         )
-    setas: tuple[c3.SetaCena, ...] = ()
+    setas: tuple[c3.SetaCena, ...] = tuple(
+        c3.SetaCena(
+            tuple((por_numero[b].inicio[k] + por_numero[b].fim[k]) / 2 for k in range(3)),  # type: ignore[arg-type]
+            tuple(float(x) for x in v),  # type: ignore[arg-type]
+            f"{n(math.hypot(*v))} kN",
+            COR_DA_CARGA,
+        )
+        for b, v in concentradas
+        if b in por_numero
+    )
     if vento:
         (x0, x1), (y0, y1), (z0, z1) = limites(est)
         eixo = 0 if vento[0] == "X" else 1
@@ -463,7 +590,7 @@ def cargas_do_caso(
         ponto[eixo] = (x0 if sinal > 0 else x1) - sinal * folga
         direcao = [0.0, 0.0, 0.0]
         direcao[eixo] = sinal
-        setas = (
+        setas += (
             c3.SetaCena(
                 tuple(ponto),  # type: ignore[arg-type]
                 tuple(direcao),  # type: ignore[arg-type]
@@ -630,7 +757,17 @@ def planta_das_bases(
         c3.ApoioCena(p, tipos.get(vinculos.get(no.removeprefix("Nó "), ""), c3.APOIO_DESCONHECIDO))
         for no, p in pontos_dos_pes.items()
     )
-    textos = tuple(c3.TextoCena(pontos_dos_pes[pe], texto) for pe, texto in textos_dos_pes.items())
+    # O texto um pouco acima do pé (na planta), para não ficar por baixo do desenho da base.
+    xs_ = [p[0] for p in pontos_dos_pes.values()]
+    ys_ = [p[1] for p in pontos_dos_pes.values()]
+    folga = 0.07 * max(max(xs_) - min(xs_), max(ys_) - min(ys_), 1.0)
+    textos = tuple(
+        c3.TextoCena(
+            (pontos_dos_pes[pe][0], pontos_dos_pes[pe][1] + folga, pontos_dos_pes[pe][2]), texto
+        )
+        for pe, texto in textos_dos_pes.items()
+        if pe in pontos_dos_pes
+    )
     cena = c3.Cena(barras=tuple(barras), apoios=apoios, textos=textos, eixo_vertical_do_modelo="Z")
     vista = c3.VISTAS[c3.VISTA_SUPERIOR]
     xs = [p[0] for p in pontos_dos_pes.values()]
@@ -649,10 +786,21 @@ def planta_das_bases(
     )
 
 
-def diagramas_da_barra(b: Barra, pontos: Sequence[Any], combinacao: str) -> Any | None:
+EIXOS_DO_ROBOT = "eixos locais do Robot, 1 = eixo forte, 2 = eixo fraco"
+
+
+def diagramas_da_barra(
+    b: Barra,
+    pontos: Sequence[Any],
+    combinacao: str,
+    *,
+    eixos: str = EIXOS_DO_ROBOT,
+    pontas: tuple[str, str] = ("nó inicial", "nó final"),
+) -> Any | None:
     """N, V₁, V₂, M₁ e M₂ ao longo da barra na combinação que governa, como no Ftool: a barra em
     cada faixa, o diagrama preenchido (positivo para cima) e os valores nas pontas e no extremo.
-    Os pontos de divisão do Robot vão de x/L = 0 a 1. Devolve um ``ImagemDiagrama`` ou ``None``."""
+    O ``elemento`` de cada ponto é a posição x/L (0 a 1), como nos pontos de divisão do Robot.
+    Devolve um ``ImagemDiagrama`` ou ``None``."""
     from io import BytesIO
 
     from PIL import Image, ImageDraw
@@ -718,8 +866,8 @@ def diagramas_da_barra(b: Barra, pontos: Sequence[Any], combinacao: str) -> Any 
     dr.text((16 * k, 16 * k), f"Barra {b.numero} ({b.secao}) — {combinacao}", fill="#1f2328",
             font=_fonte(15 * k))  # fmt: skip
     base = topo + altura_faixa * len(faixas) + 8 * k
-    dr.text((x0, base), "x = 0 (nó inicial)", fill="#6b7280", font=pequena, anchor="lt")
-    dr.text((x1, base), f"x = {n(b.comprimento)} m (nó final)", fill="#6b7280", font=pequena,
+    dr.text((x0, base), f"x = 0 ({pontas[0]})", fill="#6b7280", font=pequena, anchor="lt")
+    dr.text((x1, base), f"x = {n(b.comprimento)} m ({pontas[1]})", fill="#6b7280", font=pequena,
             anchor="rt")  # fmt: skip
     saida = BytesIO()
     imagem.save(saida, format="PNG", optimize=True)
@@ -727,7 +875,7 @@ def diagramas_da_barra(b: Barra, pontos: Sequence[Any], combinacao: str) -> Any 
     return ImagemDiagrama(
         f"Esforços na barra {b.numero}",
         f"Barra {b.numero} ({b.secao}, {tipo}): N, V e M ao longo da barra na combinação que "
-        f"governa ({combinacao}); eixos locais do Robot, 1 = eixo forte, 2 = eixo fraco.",
+        f"governa ({combinacao}); {eixos}.",
         saida.getvalue(),
         imagem.width,
         imagem.height,

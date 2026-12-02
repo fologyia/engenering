@@ -63,7 +63,7 @@ _CAPITULOS_EMISSAO = {
     "normas": "Códigos e normas",
     "referencias": "Documentos de referência",
     "premissas": "Premissas de cálculo",
-    # Os quatro seguintes saem do modelo do Robot (core.memorial_estrutura), como num memorial
+    # Os quatro seguintes saem do modelo estrutural (core.memorial_estrutura), como num memorial
     # feito à mão: o que a estrutura é antes das verificações.
     "materiais": "MATERIAIS UTILIZADOS",
     "estrutura": "GEOMETRIA DA ESTRUTURA",
@@ -82,7 +82,7 @@ _CAPITULOS_EMISSAO = {
     "resumo": "QUADRO RESUMO DE VERIFICAÇÕES E NOTAS EXECUTIVAS DE MONTAGEM",
     "anexos": CAPITULOS["anexos"],
 }
-#: Capítulos que só existem com o modelo do Robot ativo.
+#: Capítulos que só existem com o modelo estrutural (Robot ou SolidWorks).
 _CAPITULOS_DO_MODELO = ("materiais", "estrutura", "cargas", "combinacoes", "fundacoes")
 #: Com o modelo, as cargas (vento, esqueleto) vão para Carregamentos e as reações para o quadro
 #: das fundações; sem ele, continuam nos dados de entrada.
@@ -501,12 +501,11 @@ def montar_modelo_anglo(projeto, *, registros_ids=None, metadata_extra=None):
         (titulos_dos_registros.get(i, i), motivo) for i, motivo in fora.items()
     ]
     ids = [i for i in ids if i not in fora]
-    from core import robot
+    from core import memorial_estrutura as me
 
-    com_modelo = robot.ativo(projeto) and bool(
-        robot.modelo_do_projeto(projeto).get("nos")
-        and robot.modelo_do_projeto(projeto).get("barras")
-    )
+    # O modelo estrutural (Robot ou SolidWorks) dá os capítulos de materiais, geometria, cargas,
+    # combinações e fundações, iguais para as duas origens.
+    com_modelo = me.tem_modelo(projeto)
     modelo = montar_modelo_relatorio(
         projeto,
         secoes_incluidas=["registros", "plano_calculo", "conclusao"],
@@ -742,9 +741,9 @@ def montar_modelo_anglo(projeto, *, registros_ids=None, metadata_extra=None):
         "com_modelo_anglo": com_modelo,
         "premissas_do_modelo_anglo": _premissas_do_modelo(projeto) if com_modelo else {},
         "projeto_do_modelo_anglo": {
-            robot.CAMPO: projeto.get(robot.CAMPO),
-            robot.CAMPO_ORIGEM: projeto.get(robot.CAMPO_ORIGEM),
-            "descricao": projeto.get("descricao"),
+            # O projeto inteiro: o Robot lê o modelo gravado; o SolidWorks, o esqueleto, os
+            # esforços, os apoios, o plano de cargas e os nomes das barras.
+            **{k: v for k, v in projeto.items() if k != "registros_tecnicos"},
             # Só os cálculos que entram (a verificação das barras dá o mapa do aproveitamento).
             "registros_tecnicos": [
                 r for r in projeto.get("registros_tecnicos", []) if str(r.get("id")) in set(ids)
@@ -806,7 +805,7 @@ def _render_calculo(doc, antes, secao, nivel, numeracao=None, *, pular_tabela=No
 
 
 def _capitulos_do_modelo(modelo):
-    """Os capítulos do modelo do Robot (com as figuras), ou vazio sem o modelo."""
+    """Os capítulos do modelo estrutural (com as figuras), ou vazio sem o modelo."""
     projeto = modelo.get("projeto_do_modelo_anglo")
     if not projeto:
         return {}
@@ -1009,7 +1008,12 @@ def _render_emissao(doc, modelo, referencia):
             secoes("grupos")
         elif chave == "els":
             if not modelo["grupos_anglo"]["els"]:
-                secoes("deslocamentos")
+                if do_modelo.get("deslocamentos"):
+                    secoes("deslocamentos")
+                else:
+                    # Sem deslocamentos no modelo nem verificação de serviço registrada: o
+                    # capítulo fica para preencher, como o resto do molde.
+                    paragrafo(VAZIO)
         elif chave == "fundacoes":
             secoes("fundacoes")
             apoios = next(
